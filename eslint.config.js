@@ -35,7 +35,6 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/coverage/**",
       ".tmp/",
-      "graphify-out/**",
       "playwright-report/**",
       "test-results/**",
     ],
