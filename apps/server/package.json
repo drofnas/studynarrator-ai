@@ -22,7 +22,7 @@
     "@studynarrator/runtime": "0.1.0",
     "@studynarrator/shared-types": "0.1.0",
     "better-sqlite3": "13.0.3",
-    "express": "5.2.1"
+    "express": "5.3.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "9.6.0",
