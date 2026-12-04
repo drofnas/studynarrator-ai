@@ -14,6 +14,10 @@ printf '%s  %s\n' '9ed2ed34cbe7f056eeebbe9045c5e2d15e41b5b053fe7c8ba6979a0b6fb08
 dpkg-source --extract ./*.dsc ffmpeg
 cd ffmpeg
 
+# Upstream release/7.1 security backports that Debian trixie has not shipped.
+printf '%s  %s\n' 'd8915e13f7ba7f2efdbf0a8e78e845b821f2e96711a417b5e146d7c1f4775e25' /patches/CVE-2026-135722-wavenc.patch | sha256sum --check -
+patch --forward --strip=1 < /patches/CVE-2026-135722-wavenc.patch
+
 triplet="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
 ./configure --prefix=/usr --libdir="/usr/lib/$triplet" \
   --disable-everything --disable-autodetect --disable-network \
@@ -51,6 +55,8 @@ for package in libmp3lame0 tini; do
 done
 cp config.h config_components.h /runtime/usr/share/studynarrator/audio/
 cp /source/*.dsc /runtime/usr/share/studynarrator/audio/source.dsc
+install -d /runtime/usr/share/studynarrator/audio/patches
+cp /patches/*.patch /runtime/usr/share/studynarrator/audio/patches/
 cp COPYING.LGPLv2.1 LICENSE.md /runtime/usr/share/studynarrator/audio/
 cp /usr/share/doc/libmp3lame0/copyright /runtime/usr/share/studynarrator/audio/lame-copyright
 cp /usr/share/doc/tini/copyright /runtime/usr/share/studynarrator/audio/tini-copyright

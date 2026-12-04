@@ -16,8 +16,22 @@ const sourceSha256 =
   "9ed2ed34cbe7f056eeebbe9045c5e2d15e41b5b053fe7c8ba6979a0b6fb081ce";
 const imageId = `sha256:${"a".repeat(64)}`;
 const purl =
-  "pkg:deb/debian/ffmpeg@7.1.5-0%2Bdeb13u1?arch=arm64&distro=debian-13.7&epoch=7";
+  "pkg:deb/debian/ffmpeg@7.1.5-0%2Bdeb13u1?arch=arm64&distro=debian-13.8&epoch=7";
 const sentinel = "sentinel-private-endpoint-secret";
+const patchName = "CVE-2026-135722-wavenc.patch";
+const patchSha256 =
+  "d8915e13f7ba7f2efdbf0a8e78e845b821f2e96711a417b5e146d7c1f4775e25";
+
+function finding(id: string, severity = "HIGH") {
+  return {
+    VulnerabilityID: id,
+    PkgName: "ffmpeg",
+    InstalledVersion: "7:7.1.5-0+deb13u1",
+    PkgIdentifier: { PURL: purl },
+    Severity: severity,
+    FixedVersion: "",
+  };
+}
 
 function options() {
   const audioEvidence: Awaited<ReturnType<typeof collectAudioEvidence>> = {
@@ -27,8 +41,15 @@ function options() {
     sourceVersion: "7:7.1.5-0+deb13u1",
     sourceSha256,
     configurationSha256: "b".repeat(64),
-    configuration: { CFHD_DECODER: 0, NETWORK: 0, LIBXML2: 0 },
-    objects: ["libavformat/wavdec.o"],
+    configuration: {
+      CFHD_DECODER: 0,
+      DEBAND_FILTER: 0,
+      WAV_MUXER: 1,
+      NETWORK: 0,
+      LIBXML2: 0,
+    },
+    objects: ["libavformat/wavdec.o", "libavformat/wavenc.o"],
+    patches: { [patchName]: patchSha256 } as Record<string, string>,
     binaries: {
       "usr/bin/ffmpeg": "c".repeat(64),
       "usr/bin/ffprobe": "d".repeat(64),
@@ -36,7 +57,7 @@ function options() {
   };
   return {
     imageId,
-    now: Date.parse("2026-09-14T12:00:00Z"),
+    now: Date.parse("2026-12-04T12:00:00Z"),
     audioEvidence,
     exceptions: { schemaVersion: 1, exceptions: [] },
     report: {
@@ -83,10 +104,79 @@ describe("restricted FFmpeg image assessment", () => {
         imageId,
         justification: "vulnerable_code_not_present",
         absentObject: "libavcodec/cfhd.o",
-        expiresAt: "2026-11-26T00:00:00Z",
+        expiresAt: "2027-01-03T00:00:00Z",
       }),
     ]);
     expect(JSON.stringify(input.report)).toBe(raw);
+  });
+
+  it("accepts the reviewed critical finding only for absent code", () => {
+    const input = options();
+    input.report.Results[0]!.Vulnerabilities = [
+      finding("CVE-2026-135736", "CRITICAL"),
+    ];
+    expect(assertTrivyPolicy(input).assessments).toEqual([
+      expect.objectContaining({
+        id: "CVE-2026-135736",
+        status: "not_affected",
+        absentObject: "libavfilter/vf_deband.o",
+      }),
+    ]);
+    input.audioEvidence.objects.push("libavfilter/vf_deband.o");
+    expect(() => assertTrivyPolicy(input)).toThrow(/DOCKER VERIFY:/u);
+  });
+
+  it("records the compiled WAV muxer as fixed by the shipped backport", () => {
+    const input = options();
+    input.report.Results[0]!.Vulnerabilities = [finding("CVE-2026-135722")];
+    expect(assertTrivyPolicy(input).assessments).toEqual([
+      expect.objectContaining({
+        id: "CVE-2026-135722",
+        status: "fixed",
+        justification: "upstream_patch_applied",
+        patch: patchName,
+        patchSha256,
+        patchedObject: "libavformat/wavenc.o",
+      }),
+    ]);
+  });
+
+  it.each<[string, (input: ReturnType<typeof options>) => void]>([
+    [
+      "missing patch",
+      (input) => {
+        delete input.audioEvidence.patches[patchName];
+      },
+    ],
+    [
+      "altered patch",
+      (input) => {
+        input.audioEvidence.patches[patchName] = "e".repeat(64);
+      },
+    ],
+    [
+      "disabled muxer",
+      (input) => {
+        input.audioEvidence.configuration.WAV_MUXER = 0;
+      },
+    ],
+    [
+      "missing muxer object",
+      (input) => {
+        input.audioEvidence.objects = ["libavformat/wavdec.o"];
+      },
+    ],
+    [
+      "severity escalation",
+      (input) => {
+        input.report.Results[0]!.Vulnerabilities[0]!.Severity = "CRITICAL";
+      },
+    ],
+  ])("rejects the patched finding with %s", (_name, mutate) => {
+    const input = options();
+    input.report.Results[0]!.Vulnerabilities = [finding("CVE-2026-135722")];
+    mutate(input);
+    expect(() => assertTrivyPolicy(input)).toThrow(/DOCKER VERIFY:/u);
   });
 
   it.each<[string, (input: ReturnType<typeof options>) => void]>([
@@ -147,7 +237,7 @@ describe("restricted FFmpeg image assessment", () => {
     [
       "expired assessment",
       (input) => {
-        input.now = Date.parse("2026-11-26");
+        input.now = Date.parse("2027-01-03");
       },
     ],
     [
@@ -238,6 +328,7 @@ describe("audio build filesystem evidence", () => {
     );
     put(`${directory}/config_components.h`, "#define CONFIG_CFHD_DECODER 0\n");
     put(`${directory}/objects.txt`, "libavformat/wavdec.o\n");
+    put(`${directory}/patches/${patchName}`, "patch");
     const binaries = [
       "usr/bin/ffmpeg",
       "usr/bin/ffprobe",
@@ -268,6 +359,9 @@ describe("audio build filesystem evidence", () => {
       CFHD_DECODER: 0,
     });
     expect(Object.keys(evidence.binaries)).toHaveLength(9);
+    expect(evidence.patches).toEqual({
+      [patchName]: createHash("sha256").update("patch").digest("hex"),
+    });
     const source = execFileSync(
       process.execPath,
       [
@@ -309,6 +403,13 @@ describe("audio build filesystem evidence", () => {
     await expect(collectAudioEvidence(root)).rejects.toThrow(/evidence/u);
     put(`${directory}/sha256sums`, "");
     await expect(collectAudioEvidence(root)).rejects.toThrow(/evidence/u);
+  });
+
+  it("rejects unexpected patch file names", async () => {
+    put(`${directory}/patches/${sentinel}.sh`, "patch");
+    await expect(collectAudioEvidence(root)).rejects.toThrow(
+      "DOCKER VERIFY: audio build evidence could not be collected",
+    );
   });
 
   it("rejects traversal paths before reading outside the image root", async () => {
