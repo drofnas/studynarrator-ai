@@ -113,12 +113,20 @@ test.describe("Settings and connection diagnostics", () => {
     for (const [scenario, expected] of scenarios) {
       studyNarrator.fakeSpeaches.reset();
       studyNarrator.fakeSpeaches.setScenario(scenario);
-      await testButton.click();
-      await expect(page.getByText(`Connection test: ${expected}.`)).toBeVisible(
-        {
-          timeout: scenario === "timeout" ? 20_000 : 10_000,
-        },
+      // Wait for this click's own test: neighbouring scenarios can expect the
+      // same result, so the previous status text alone would pass too early
+      // and leave this test running into the next scenario.
+      const tested = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === "/api/connection/test",
+        { timeout: scenario === "timeout" ? 20_000 : 10_000 },
       );
+      await testButton.click();
+      await tested;
+      await expect(
+        page.getByText(`Connection test: ${expected}.`),
+      ).toBeVisible();
       await expect(page.getByRole("heading", { name: expected })).toBeVisible();
       if (scenario === "redirected-voice-catalog") {
         await expect(
