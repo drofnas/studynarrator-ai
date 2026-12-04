@@ -9,7 +9,7 @@
     "dev": "vite --host 127.0.0.1"
   },
   "dependencies": {
-    "@codemirror/search": "^6.7.2",
+    "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.8",
     "@studynarrator/core": "0.1.0",
@@ -23,6 +23,6 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "6.1.2",
-    "vite": "8.3.5"
+    "vite": "8.4.0"
   }
 }
