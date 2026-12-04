@@ -7,6 +7,7 @@ export function collectAudioEvidence(root?: string): Promise<{
   configurationSha256: string;
   configuration: Record<string, number>;
   objects: string[];
+  patches: Record<string, string>;
   binaries: Record<string, string>;
 }>;
 export function assessAudioFinding(options: {

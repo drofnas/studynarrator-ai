@@ -1,11 +1,16 @@
 # syntax=docker/dockerfile:1.7
 
 ARG NODE_IMAGE=node:24-trixie-slim
-ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs24-debian13:nonroot@sha256:cb606325b7ec4af55462cb0b424a53b452a5b4a894ffe841fcf1048d216fb9f8
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs24-debian13:nonroot@sha256:8beef58914f2d015cc01f24e8b004761363b7613163049cb7b751eb475cfe5a7
 
 FROM ${NODE_IMAGE} AS audio
 COPY deploy/docker/build-audio.sh /build-audio.sh
+COPY deploy/docker/patches/ /patches/
 RUN sh /build-audio.sh
+
+FROM ${NODE_IMAGE} AS security-updates
+COPY deploy/docker/build-security-updates.sh /build-security-updates.sh
+RUN sh /build-security-updates.sh
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /workspace
@@ -48,6 +53,7 @@ LABEL org.opencontainers.image.title="StudyNarrator AI" \
   org.opencontainers.image.source="${STUDYNARRATOR_SOURCE_URL}" \
   org.opencontainers.image.licenses="Apache-2.0"
 
+COPY --from=security-updates /overlay/ /
 COPY --from=audio /runtime/ /
 
 WORKDIR /app
