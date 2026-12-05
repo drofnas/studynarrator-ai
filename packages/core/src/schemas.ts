@@ -21,7 +21,7 @@ export const VoiceHintSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
 export const SERVICE_HINT_MAX_LENGTH = 32;
 // A speech service short name as written in a script: `[speaker_a|mlx:ryan]`.
-const ServiceHintSchema = z
+export const ServiceHintSchema = z
   .string()
   .max(SERVICE_HINT_MAX_LENGTH)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/u);

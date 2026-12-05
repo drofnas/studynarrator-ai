@@ -187,6 +187,85 @@ describe("script generation", () => {
     }
   });
 
+  it("teaches service prefixes and delivery when services support it", () => {
+    const services = [
+      {
+        shortName: "speaches",
+        label: "Speaches (`speaches-ai/Kokoro-82M-v1.0-ONNX`)",
+        supportsDelivery: false,
+        voices: [{ voiceId: "af_heart", language: "American English" }],
+      },
+      {
+        shortName: "mlx",
+        label: "MLX Audio (`mlx-community/Qwen3-TTS`)",
+        supportsDelivery: true,
+        voices: [{ voiceId: "vivian", language: "Multilingual" }],
+      },
+      {
+        shortName: "custom",
+        label: "Speaches (`other-model`)",
+        supportsDelivery: false,
+        voices: [],
+      },
+    ];
+    const prompt = buildExternalLlmPrompt({
+      kind: "creation",
+      context,
+      lexiconEntries: entries,
+      voices: [{ voiceId: "af_heart", language: "American English" }],
+      services,
+    });
+    expect(prompt).toContain("`[speaker_<id>|<service>:<voice_id>]`");
+    expect(prompt).toContain(
+      "uses the first service in this list that offers the voice",
+    );
+    expect(prompt).toContain(
+      "- `mlx` — MLX Audio (`mlx-community/Qwen3-TTS`) (supports delivery)\n  - Multilingual: `vivian`",
+    );
+    expect(prompt).toContain(
+      "- `custom` — Speaches (`other-model`)\n  - Voices are not listed for this service.",
+    );
+    expect(prompt).toContain(
+      "`[speaker_<id>|mlx:<voice_id>|nervous, whispering]`",
+    );
+    expect(prompt).toContain("`[speaker_<id>||calm, warm]`");
+    expect(prompt).not.toContain("Kokoro 82M v1.0 ONNX");
+
+    const files = buildSkillPackageFiles({
+      context,
+      lexiconEntries: entries,
+      services,
+    });
+    const format = files.find(({ path }) => path === "SCRIPT_FORMAT.md");
+    expect(format?.content).toContain("`[speaker_<id>|<service>:<voice_id>]`");
+    expect(format?.content).toContain("Delivery:");
+
+    const example = parseScript({
+      source:
+        "[speaker_a|mlx:vivian|nervous, whispering] Hi.\n[speaker_a||calm, warm] Okay.",
+    });
+    expect(example.errors).toEqual([]);
+  });
+
+  it("keeps the single-model guidance for one service without delivery", () => {
+    const prompt = buildExternalLlmPrompt({
+      kind: "creation",
+      context,
+      lexiconEntries: entries,
+      voices: [{ voiceId: "af_heart", language: "American English" }],
+      services: [
+        {
+          shortName: "speaches",
+          label: "Speaches",
+          supportsDelivery: false,
+          voices: [{ voiceId: "af_heart", language: "American English" }],
+        },
+      ],
+    });
+    expect(prompt).toContain("Kokoro 82M v1.0 ONNX");
+    expect(prompt).not.toContain("<service>:<voice_id>");
+  });
+
   it("asks for user-named voices when no voice list is supplied", () => {
     const prompt = buildExternalLlmPrompt({
       kind: "creation",

@@ -218,3 +218,66 @@ describe("script generation service", () => {
     });
   });
 });
+
+describe("script generation speech services", () => {
+  it("lists configured services with their voices and teaches delivery", async () => {
+    const base = {
+      position: 0,
+      baseUrl: "http://127.0.0.1:8000",
+      suppliedUrlForm: "root" as const,
+      configured: true,
+      defaultVoiceId: null,
+      timeoutSeconds: 120,
+      retryCount: 2,
+      responseFormat: "wav" as const,
+      lastTestedAt: null,
+      lastSuccessfulTestAt: null,
+      lastTestSummary: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const service = createScriptGenerationService({
+      repository: repository(),
+      speechServices: {
+        listSpeechServices: () => [
+          {
+            ...base,
+            serviceId: "speaches",
+            shortName: "speaches",
+            backendId: "speaches",
+            defaultModelId: KOKORO_V1_VOICE_CATALOG.modelId,
+          },
+          {
+            ...base,
+            serviceId: "mlx-1",
+            shortName: "mlx",
+            position: 1,
+            backendId: "mlxAudio",
+            defaultModelId:
+              "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16",
+          },
+          {
+            ...base,
+            serviceId: "other",
+            shortName: "piper",
+            position: 2,
+            backendId: "speaches",
+            defaultModelId: "speaches-ai/Piper-en_US-lessac-medium",
+          },
+        ],
+      },
+    });
+
+    const document = await service.previewPrompt(project.id, "creation");
+
+    expect(document.content).toContain(
+      "- `mlx` — MLX Audio (`mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16`) (supports delivery)",
+    );
+    expect(document.content).toMatch(/`serena`, `vivian`/u);
+    expect(document.content).toContain(
+      "- `piper` — Speaches (`speaches-ai/Piper-en_US-lessac-medium`)\n  - Voices are not listed for this service.",
+    );
+    expect(document.content).toContain("`af_heart`");
+    expect(document.content).toContain("|nervous, whispering]");
+  });
+});

@@ -80,6 +80,7 @@ export {
   buildExternalLlmPrompt,
   buildSkillPackageFiles,
   type ScriptGenerationContext,
+  type ScriptGenerationService,
   type ScriptGenerationVoice,
   type ScriptPromptKind,
 } from "./scriptGeneration.js";

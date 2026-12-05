@@ -269,6 +269,7 @@ export async function createStudyNarratorServices(options: {
     });
     scriptGeneration = createScriptGenerationService({
       repository: openedRepository,
+      speechServices: openedRepository,
     });
     renders = await createRenderService({
       repository: openedRepository,

@@ -204,6 +204,35 @@ describe("discovery reconciliation", () => {
     expect("voiceHint" in result.speakers[2]!).toBe(false);
   });
 
+  it("carries service hints and keeps saved services and deliveries", () => {
+    const parseResult = parseScript({
+      source: "[speaker_alice|mlx:vivian|nervous] Hi. [speaker_bob|ryan] Yo.",
+    });
+    const saved = {
+      ...speaker("bob", "ryan"),
+      serviceId: "service-2",
+      delivery: "calm, warm",
+    };
+
+    const result = reconcileDiscoveredConfiguration({
+      parseResult,
+      speakerMappings: [saved],
+      pausePresets: [],
+    });
+
+    expect(result.speakers[0]).toMatchObject({
+      speakerId: "alice",
+      voiceHint: "vivian",
+      serviceHint: "mlx",
+    });
+    expect(result.speakers[1]).toEqual({
+      ...saved,
+      discovered: true,
+      occurrenceCount: 1,
+      voiceHint: "ryan",
+    });
+  });
+
   it("reports section lines and speech counts", () => {
     const parseResult = parseScript({
       source:

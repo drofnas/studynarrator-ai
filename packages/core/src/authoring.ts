@@ -5,6 +5,8 @@ import {
   ResolveParagraphPausesResultSchema,
   SourceRangeSchema,
   SpeakerIdSchema,
+  DeliverySchema,
+  ServiceHintSchema,
   TransformScriptResultSchema,
   VoiceHintSchema,
   type ParseScriptResult,
@@ -20,6 +22,15 @@ const AuthoringSpeakerConfigurationSchema = z
     displayName: z.string().trim().min(1).max(200),
     voiceId: z.string().max(500).nullable(),
     voiceOverride: z.boolean().optional(),
+    // The speech service serving voiceId (ADR 0003). Null or absent means the
+    // first service in the user's order.
+    serviceId: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u)
+      .nullable()
+      .optional(),
+    // Default delivery for services that support one.
+    delivery: DeliverySchema.nullable().optional(),
     speed: z.number().positive().max(4),
     gainDb: z.number().min(-60).max(24),
     roleDescription: z.string().max(5_000),
@@ -47,6 +58,8 @@ const AuthoringSpeakerRowSchema = AuthoringSpeakerConfigurationSchema.extend({
   // Display-only: the first voice hint the current script gives this speaker.
   // It is never persisted with the speaker mapping.
   voiceHint: VoiceHintSchema.optional(),
+  // Display-only: the service short name written with that hint, if any.
+  serviceHint: ServiceHintSchema.optional(),
 }).strict();
 export type AuthoringSpeakerRow = z.infer<typeof AuthoringSpeakerRowSchema>;
 
@@ -206,6 +219,9 @@ export function reconcileDiscoveredConfiguration(input: {
       ...(discovery.voiceHint === undefined
         ? {}
         : { voiceHint: discovery.voiceHint }),
+      ...(discovery.serviceHint === undefined
+        ? {}
+        : { serviceHint: discovery.serviceHint }),
     }),
   );
   const discoveredSpeakers = new Set(

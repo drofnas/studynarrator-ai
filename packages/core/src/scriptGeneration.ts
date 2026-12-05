@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   LexiconEntrySchema,
   PauseIdSchema,
+  ServiceHintSchema,
   SpeakerIdSchema,
   VoiceHintSchema,
   type LexiconEntry,
@@ -82,6 +83,31 @@ export type ScriptGenerationVoice = z.infer<
   typeof ScriptGenerationVoicesSchema
 >[number];
 
+/**
+ * A configured speech service the instructions may offer voices from
+ * (ADR 0003). `label` describes the service kind and model for the reader.
+ */
+const ScriptGenerationServicesSchema = z
+  .array(
+    z
+      .object({
+        shortName: ServiceHintSchema,
+        label: z.string().trim().min(1).max(600),
+        supportsDelivery: z.boolean(),
+        voices: ScriptGenerationVoicesSchema,
+      })
+      .strict(),
+  )
+  .max(50);
+export type ScriptGenerationService = z.infer<
+  typeof ScriptGenerationServicesSchema
+>[number];
+
+interface VoiceOffer {
+  voices: readonly ScriptGenerationVoice[];
+  services: readonly ScriptGenerationService[];
+}
+
 const SCRIPT_GENERATION_VOICE_MODEL_LABEL =
   "Kokoro 82M v1.0 ONNX (`speaches-ai/Kokoro-82M-v1.0-ONNX`)";
 
@@ -97,7 +123,15 @@ function voiceListLines(voices: readonly ScriptGenerationVoice[]): string[] {
   );
 }
 
-function voiceGuidance(voices: readonly ScriptGenerationVoice[]): string[] {
+function voiceGuidance(offer: VoiceOffer): string[] {
+  // One service without delivery support keeps the original single-model
+  // guidance; more services or delivery support teach the ADR 0003 forms.
+  if (
+    offer.services.length > 1 ||
+    offer.services.some(({ supportsDelivery }) => supportsDelivery)
+  )
+    return serviceVoiceGuidance(offer.services);
+  const { voices } = offer;
   const shared = [
     "- Add the voice to the speaker's first directive only: `[speaker_<id>|<voice_id>]`. After that, use the plain `[speaker_<id>]`.",
     "- Give each speaker one voice. A different voice on a later directive for the same speaker is ignored and produces a warning.",
@@ -124,6 +158,45 @@ function voiceGuidance(voices: readonly ScriptGenerationVoice[]): string[] {
   ];
 }
 
+function serviceVoiceGuidance(
+  services: readonly ScriptGenerationService[],
+): string[] {
+  const delivery = services.filter(({ supportsDelivery }) => supportsDelivery);
+  const lines = [
+    "Each speaker can be given a default voice from one of the speech services below.",
+    "",
+    "- Add the voice to the speaker's first directive only, with the service's short name before it: `[speaker_<id>|<service>:<voice_id>]`. After that, use the plain `[speaker_<id>]`.",
+    "- Without a short name, `[speaker_<id>|<voice_id>]` uses the first service in this list that offers the voice. Prefer writing the short name.",
+    "- Give each speaker one voice. A different voice on a later directive for the same speaker is ignored and produces a warning.",
+    "- Give different speakers different voices so listeners can tell them apart, and choose voices that match the language of the script.",
+    "- The voice becomes that speaker's script default. The user can still choose a different voice for any speaker in the project settings.",
+    "- Use only short names and voice IDs from the list below. Do not invent them. If a service lists no voices, use one of its voices only if the user input names it.",
+  ];
+  if (delivery.length > 0)
+    lines.push(
+      "",
+      "Delivery:",
+      "",
+      `- Speakers on ${delivery.map(({ shortName }) => `\`${shortName}\``).join(", ")} can be given a delivery: a short description of emotion or speaking style after a second \`|\`, such as \`[speaker_<id>|${delivery[0]!.shortName}:<voice_id>|nervous, whispering]\`.`,
+      "- A delivery applies to the speech that follows until the next speaker directive. A directive without a delivery returns to the speaker's normal delivery.",
+      "- To change only the delivery of a speaker whose voice is already set, leave the voice empty: `[speaker_<id>||calm, warm]`.",
+      "- Keep a delivery on one line, under 500 characters, and do not use `|`, `[`, `]`, `{`, or `}` in it.",
+      "- Other services ignore deliveries, so do not add them to speakers on those services.",
+    );
+  lines.push("", "Speech services:");
+  for (const service of services) {
+    lines.push(
+      "",
+      `- \`${service.shortName}\` — ${oneLine(service.label)}${service.supportsDelivery ? " (supports delivery)" : ""}`,
+    );
+    if (service.voices.length === 0)
+      lines.push("  - Voices are not listed for this service.");
+    else
+      lines.push(...voiceListLines(service.voices).map((line) => `  ${line}`));
+  }
+  return lines;
+}
+
 const MULTI_SPEAKER_EXAMPLE = [
   "[speaker_host|af_heart] Welcome back. Today we will look at why a cache can make a slow system feel fast.",
   "",
@@ -134,10 +207,7 @@ const MULTI_SPEAKER_EXAMPLE = [
   "[speaker_guest] Then the remembered copy can go stale, which is why every cache needs a rule for when to refresh it.",
 ].join("\n");
 
-function speakerSection(
-  kind: ScriptPromptKind,
-  voices: readonly ScriptGenerationVoice[],
-): string {
+function speakerSection(kind: ScriptPromptKind, voices: VoiceOffer): string {
   return [
     "### Speakers",
     "",
@@ -232,7 +302,7 @@ function aliasSections(entriesInput: readonly LexiconEntry[]): {
 
 function formatStructure(
   context: ScriptGenerationContext,
-  voices: readonly ScriptGenerationVoice[],
+  voices: VoiceOffer,
 ): string[] {
   return [
     "Speaker directives",
@@ -269,7 +339,7 @@ function formatStructure(
 function formatReference(
   context: ScriptGenerationContext,
   entriesInput: readonly LexiconEntry[],
-  voices: readonly ScriptGenerationVoice[],
+  voices: VoiceOffer,
 ): string[] {
   const aliases = aliasSections(entriesInput);
   return [
@@ -326,7 +396,7 @@ function example(
 }
 
 const creationPromptText = (
-  voices: readonly ScriptGenerationVoice[],
+  voices: VoiceOffer,
 ) => `# StudyNarrator AI Script Creation Instructions
 
 Create a new StudyNarrator AI study script using the topic, learning goals, requirements, source material, and any attached files provided at the end of this prompt.
@@ -499,7 +569,7 @@ Not every field needs to be filled in. Use whatever information is provided.
 [PASTE SOURCE MATERIAL HERE AND/OR ATTACH RELEVANT FILES TO THE CONVERSATION.]`;
 
 const updatePromptText = (
-  voices: readonly ScriptGenerationVoice[],
+  voices: VoiceOffer,
 ) => `# StudyNarrator AI Script Update Instructions
 
 Update an existing StudyNarrator AI script using the requested changes, current script, supporting information, and any relevant files attached to the conversation.
@@ -632,12 +702,22 @@ Process the information provided below and any relevant files attached to the co
 
 [OPTIONAL — PROVIDE FACTS, RESEARCH, SOURCE MATERIAL, CONSTRAINTS, OR ATTACH RELEVANT FILES.]`;
 
-function creationPrompt(voices: readonly ScriptGenerationVoice[]): string {
+function creationPrompt(voices: VoiceOffer): string {
   return `${creationPromptText(voices)}\n`;
 }
 
-function updatePrompt(voices: readonly ScriptGenerationVoice[]): string {
+function updatePrompt(voices: VoiceOffer): string {
   return `${updatePromptText(voices)}\n`;
+}
+
+function voiceOffer(input: {
+  voices?: readonly ScriptGenerationVoice[];
+  services?: readonly ScriptGenerationService[];
+}): VoiceOffer {
+  return {
+    voices: ScriptGenerationVoicesSchema.parse(input.voices ?? []),
+    services: ScriptGenerationServicesSchema.parse(input.services ?? []),
+  };
 }
 
 export function buildExternalLlmPrompt(input: {
@@ -645,10 +725,11 @@ export function buildExternalLlmPrompt(input: {
   context: ScriptGenerationContext;
   lexiconEntries: readonly LexiconEntry[];
   voices?: readonly ScriptGenerationVoice[];
+  services?: readonly ScriptGenerationService[];
 }): string {
   const kind = ScriptPromptKindSchema.parse(input.kind);
   ScriptGenerationContextSchema.parse(input.context);
-  const voices = ScriptGenerationVoicesSchema.parse(input.voices ?? []);
+  const voices = voiceOffer(input);
   return kind === "creation" ? creationPrompt(voices) : updatePrompt(voices);
 }
 
@@ -656,9 +737,10 @@ export function buildSkillPackageFiles(input: {
   context: ScriptGenerationContext;
   lexiconEntries: readonly LexiconEntry[];
   voices?: readonly ScriptGenerationVoice[];
+  services?: readonly ScriptGenerationService[];
 }): GeneratedTextFile[] {
   const context = ScriptGenerationContextSchema.parse(input.context);
-  const voices = ScriptGenerationVoicesSchema.parse(input.voices ?? []);
+  const voices = voiceOffer(input);
   const aliases = aliasSections(input.lexiconEntries);
   const format = formatReference(context, input.lexiconEntries, voices).join(
     "\n",
