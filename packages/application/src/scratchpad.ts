@@ -9,6 +9,7 @@ import {
   ScratchpadPreviewResultSchema,
   type ScratchpadClient,
   type ScratchpadPreviewResult,
+  type SpeechBackendConnection,
 } from "@studynarrator/shared-types";
 import { SpeachesSynthesisError } from "@studynarrator/speaches-adapter";
 import type { ConnectionRepository } from "./connections.js";
@@ -117,6 +118,21 @@ function safeSynthesisError(error: unknown): ScratchpadServiceError {
   );
 }
 
+function scratchpadSpeechService(
+  repository: ScratchpadRepository,
+  serviceId: string | undefined,
+): SpeechBackendConnection {
+  if (serviceId === undefined) return firstSpeechService(repository);
+  try {
+    return repository.getSpeechService(serviceId);
+  } catch {
+    throw new ScratchpadServiceError(
+      "SCRATCHPAD_CONFIGURATION",
+      "The chosen speech service no longer exists. Choose another service and retry.",
+    );
+  }
+}
+
 export function createScratchpadService(dependencies: {
   repository: ScratchpadRepository;
   cache: SpeechCache;
@@ -131,8 +147,12 @@ export function createScratchpadService(dependencies: {
     async preview(inputValue, signal) {
       try {
         const input = ScratchpadPreviewInputSchema.parse(inputValue);
-        // Scratchpad has no speaker, so it uses the first service.
-        const service = firstSpeechService(dependencies.repository);
+        // Scratchpad has no speaker: it uses the chosen service, else the
+        // first service in order.
+        const service = scratchpadSpeechService(
+          dependencies.repository,
+          input.serviceId,
+        );
         if (!service.baseUrl) {
           throw new ScratchpadServiceError(
             "SCRATCHPAD_CONFIGURATION",

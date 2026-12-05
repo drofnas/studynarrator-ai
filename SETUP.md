@@ -158,7 +158,7 @@ Onboarding creates the first speech service, a Speaches server with the short na
 
    In the browser app, an address on `localhost` or `127.0.0.1` shows a warning under **Address** with the matching `host.docker.internal` address, because a server in Docker cannot reach the host through its own loopback address. The desktop app reaches services from your computer, so loopback addresses work there and no warning appears.
 
-Each service has its own **Edit**, **Remove**, and **Move up/down** buttons and its own connection test and redacted diagnostics. The last remaining service cannot be removed. **Settings › Voices** shows a **Speech service** selector when more than one service exists, so each model's voice catalog is managed separately.
+Each service has its own **Edit**, **Remove**, and **Move up/down** buttons and its own connection test and redacted diagnostics. The last remaining service cannot be removed. **Settings › Voices** and **Quick Scratchpad** show a **Speech service** selector when more than one service exists. In Voices, each model's voice catalog is managed separately and voice tests play on the chosen service; in Quick Scratchpad, the passage is synthesized on the chosen service with its own models and voices.
 
 The order matters. The first service is the default for new speakers and for speakers saved before services existed, and a script voice written without a service name, such as `[speaker_alice|vivian]`, uses the first service in order that offers that voice. When several services offer it, Project Settings warns with `SCRIPT_VOICE_AMBIGUOUS`; write the short name to choose explicitly.
 

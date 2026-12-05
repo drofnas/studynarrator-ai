@@ -115,12 +115,11 @@ export function VoicesSettingsPage({
     () => groupPresentedVoices(filteredVoices.slice(0, 100)),
     [filteredVoices],
   );
-  // Voice tests synthesize on the first service, so only its voices can be
-  // auditioned here.
+  // Voice tests synthesize on the chosen service.
+  const auditionService = otherService ?? workspace.connection;
   const auditionReady = Boolean(
-    !otherService &&
-    workspace.connection?.configured &&
-    workspace.connection.baseUrl &&
+    auditionService?.configured &&
+    auditionService.baseUrl &&
     modelId &&
     voiceTestScript.trim(),
   );
@@ -134,6 +133,7 @@ export function VoicesSettingsPage({
           (
             await scratchpadClient.preview(
               {
+                ...(otherService ? { serviceId: otherService.serviceId } : {}),
                 modelId,
                 voiceId,
                 speed: 1,
@@ -253,7 +253,7 @@ export function VoicesSettingsPage({
         ) : null}
         {otherService ? (
           <p className={styles.serviceOrderNote}>
-            {`Favorites are saved for the model of ${otherService.shortName}. Voice tests use the first speech service, so they are available only for it.`}
+            {`Favorites and voice tests use the model of ${otherService.shortName}.`}
           </p>
         ) : null}
         <label className={styles.voiceTestScript}>

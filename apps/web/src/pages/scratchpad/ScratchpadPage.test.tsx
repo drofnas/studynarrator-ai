@@ -92,7 +92,7 @@ const connections = {
   update: vi.fn(),
   test: vi.fn(),
   exportDiagnostics: vi.fn(),
-  discoverSpeechCatalog: vi.fn(async () => ({
+  discoverSpeechCatalog: vi.fn(async (_input: { kind?: string }) => ({
     schemaVersion: 1 as const,
     models: [
       {
@@ -110,7 +110,7 @@ const connections = {
   completeOnboarding: vi.fn(),
 };
 const voiceCatalog = {
-  get: vi.fn(async (): Promise<VoiceCatalog> => ({
+  get: vi.fn(async (_modelId: string): Promise<VoiceCatalog> => ({
     schemaVersion: 1,
     modelId: "model",
     entries: [
@@ -158,6 +158,7 @@ function previewResult(text: string): ScratchpadPreviewResult {
 
 function renderPage(
   preview = vi.fn(async (input: { text: string }) => previewResult(input.text)),
+  speechServiceClient?: unknown,
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -169,6 +170,9 @@ function renderPage(
         <MemoryRouter>
           <ConnectionProvider
             connectionClient={connections as never}
+            {...(speechServiceClient
+              ? { speechServiceClient: speechServiceClient as never }
+              : {})}
             voiceCatalog={voiceCatalog as never}
           >
             <ScratchpadPage client={{ preview }} persistence={persistence} />
@@ -191,6 +195,7 @@ const sources: Array<{
 beforeEach(() => {
   sources.length = 0;
   window.sessionStorage.clear();
+  connections.get.mockResolvedValue(connection);
   connections.discoverSpeechCatalog.mockResolvedValue({
     schemaVersion: 1 as const,
     models: [
@@ -329,6 +334,113 @@ describe("Quick Scratchpad", () => {
     expect(screen.queryByText(/Result · cache/u)).not.toBeInTheDocument();
     rendered.unmount();
     expect(sources[0]?.stop).toHaveBeenCalledOnce();
+  });
+
+  it("synthesizes with a chosen speech service from its own catalog", async () => {
+    // Arrange
+    const speaches = {
+      ...connection,
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
+      backendId: "speaches" as const,
+    };
+    const mlx = {
+      ...speaches,
+      serviceId: "mlx-1",
+      shortName: "mlx",
+      position: 1,
+      backendId: "mlxAudio" as const,
+      baseUrl: "http://127.0.0.1:8001",
+      defaultModelId: "qwen-model",
+      defaultVoiceId: "vivian",
+    };
+    connections.get.mockResolvedValue(speaches);
+    connections.discoverSpeechCatalog.mockImplementation(
+      async (input: { kind?: string }) => ({
+        schemaVersion: 1 as const,
+        models:
+          input.kind === "mlxAudio"
+            ? [
+                {
+                  modelId: "qwen-model",
+                  voices: [
+                    {
+                      voiceId: "vivian",
+                      name: "Vivian",
+                      language: null,
+                      gender: null,
+                    },
+                  ],
+                },
+              ]
+            : [
+                {
+                  modelId: "model",
+                  voices: [
+                    {
+                      voiceId: "voice",
+                      name: "Teacher",
+                      language: null,
+                      gender: null,
+                    },
+                  ],
+                },
+              ],
+      }),
+    );
+    voiceCatalog.get.mockImplementation(async (modelId: string) => ({
+      schemaVersion: 1 as const,
+      modelId,
+      entries: [],
+    }));
+    const preview = vi.fn(async (input: { text: string }) =>
+      previewResult(input.text),
+    );
+    const user = userEvent.setup();
+    renderPage(preview, {
+      list: vi.fn(async () => [speaches, mlx]),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
+      reorder: vi.fn(),
+      test: vi.fn(),
+      exportDiagnostics: vi.fn(),
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue("model"),
+    );
+
+    // Act
+    await user.selectOptions(screen.getByLabelText("Speech service"), "mlx-1");
+    await waitFor(() =>
+      expect(screen.getByLabelText("Model")).toHaveValue("qwen-model"),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("Voice")).toHaveValue("vivian"),
+    );
+    await user.type(screen.getByLabelText("Passage"), "Hello from MLX.");
+    await user.click(screen.getByRole("button", { name: "Render and Play" }));
+
+    // Assert
+    await waitFor(() =>
+      expect(preview).toHaveBeenCalledWith(
+        {
+          serviceId: "mlx-1",
+          modelId: "qwen-model",
+          voiceId: "vivian",
+          speed: 1,
+          text: "Hello from MLX.",
+          applyGlobalLexicon: false,
+        },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(
+      JSON.parse(
+        window.sessionStorage.getItem("studynarrator.scratchpad.settings")!,
+      ),
+    ).toMatchObject({ serviceId: "mlx-1", modelId: "qwen-model" });
   });
 
   it("restores the last passage from session storage after a reload", async () => {

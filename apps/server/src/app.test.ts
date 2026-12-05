@@ -1800,6 +1800,7 @@ describe("REST API operation manifest", () => {
       entries: [],
     });
     await call("POST", "/api/scratchpad/preview", 200, {
+      serviceId: "speaches",
       modelId: "model",
       voiceId: "voice",
       speed: 1,
@@ -1994,6 +1995,17 @@ describe("REST API operation manifest", () => {
       request(app)
         .post("/api/scratchpad/preview")
         .send({ text: secret })
+        .expect(400),
+      request(app)
+        .post("/api/scratchpad/preview")
+        .send({
+          serviceId: `../${secret}`,
+          modelId: "model",
+          voiceId: "voice",
+          speed: 1,
+          text: "Hello.",
+          applyGlobalLexicon: false,
+        })
         .expect(400),
       request(app)
         .post("/api/projects/not-a-uuid/preview")

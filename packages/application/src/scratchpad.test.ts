@@ -414,4 +414,68 @@ describe("scratchpad service", () => {
     expect(JSON.stringify(failure)).not.toContain(sentinel);
     expect(synthesize).not.toHaveBeenCalled();
   });
+
+  it("synthesizes with the chosen speech service", async () => {
+    // Arrange
+    const synthesize = vi.fn(async () => ({
+      bytes: new Uint8Array([1, 2, 3]),
+      mimeType: "audio/wav" as const,
+      attempts: 1,
+    }));
+    const service = createScratchpadService({
+      repository: repository(),
+      cache: speechCache().cache,
+      synthesize,
+    });
+
+    // Act
+    await service.preview({
+      serviceId: "mlx-service",
+      modelId: "mlx-model",
+      voiceId: "vivian",
+      speed: 1,
+      text: "Hello.",
+      applyGlobalLexicon: false,
+    });
+
+    // Assert
+    expect(synthesize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "mlxAudio",
+        baseUrl: "http://127.0.0.1:9000",
+        modelId: "mlx-model",
+        voiceId: "vivian",
+      }),
+    );
+  });
+
+  it("rejects a chosen speech service that no longer exists", async () => {
+    // Arrange
+    const synthesize = vi.fn();
+    const service = createScratchpadService({
+      repository: repository(),
+      cache: speechCache().cache,
+      synthesize,
+    });
+
+    // Act
+    const failure = (await service
+      .preview({
+        serviceId: "removed",
+        modelId: "model",
+        voiceId: "voice",
+        speed: 1,
+        text: "Hello.",
+        applyGlobalLexicon: false,
+      })
+      .catch((error: unknown) => error)) as Error;
+
+    // Assert
+    expect(failure).toMatchObject({
+      code: "SCRATCHPAD_CONFIGURATION",
+      message:
+        "The chosen speech service no longer exists. Choose another service and retry.",
+    });
+    expect(synthesize).not.toHaveBeenCalled();
+  });
 });
