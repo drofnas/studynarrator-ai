@@ -122,6 +122,9 @@ export const test = base.extend<{
         ...(services.connection === undefined
           ? {}
           : { connection: services.connection }),
+        ...(services.speechServices === undefined
+          ? {}
+          : { speechServices: services.speechServices }),
         ...(services.voiceCatalog === undefined
           ? {}
           : { voiceCatalog: services.voiceCatalog }),

@@ -167,7 +167,7 @@ export function SpeechServicesPanel() {
     }, "The speech service could not be removed.");
   };
 
-  if (services.length === 0)
+  if (services.length === 0 || !workspace.connection)
     return (
       <div
         className={styles.connectionLoading}
