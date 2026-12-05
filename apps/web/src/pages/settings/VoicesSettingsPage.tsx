@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import type {
-  ScratchpadClient,
-  VoiceCatalog,
+import {
+  SPEECH_SERVICE_KIND_LABELS,
+  type ScratchpadClient,
+  type VoiceCatalog,
 } from "@studynarrator/shared-types";
 import { queryKeys } from "@/app/queryKeys.js";
 import { useConnections } from "@/features/connections/ConnectionProvider.js";
@@ -25,7 +26,40 @@ export function VoicesSettingsPage({
   scratchpadClient: ScratchpadClient;
 }) {
   const workspace = useConnections();
-  const modelId = workspace.connection?.defaultModelId ?? "";
+  const { services } = workspace;
+  const [chosenServiceId, setChosenServiceId] = useState<string | null>(null);
+  const chosenService = services.find(
+    ({ serviceId }) => serviceId === chosenServiceId,
+  );
+  // The first service keeps the shared catalog; others load their own.
+  const otherService =
+    chosenService && chosenService !== services[0] ? chosenService : null;
+  const modelId = otherService
+    ? (otherService.defaultModelId ?? "")
+    : (workspace.connection?.defaultModelId ?? "");
+  const otherSpeechCatalogInput = otherService?.baseUrl
+    ? {
+        kind: otherService.backendId,
+        baseUrl: otherService.baseUrl,
+        timeoutSeconds: otherService.timeoutSeconds,
+        retryCount: otherService.retryCount,
+      }
+    : null;
+  const otherSpeechCatalogQuery = useQuery({
+    queryKey: queryKeys.connection.speechCatalog(
+      otherSpeechCatalogInput ?? {
+        kind: "",
+        baseUrl: "",
+        timeoutSeconds: 0,
+        retryCount: 0,
+      },
+    ),
+    queryFn: ({ signal }) =>
+      workspace.discoverCatalog(otherSpeechCatalogInput!, signal),
+    enabled: otherSpeechCatalogInput !== null,
+    retry: false,
+    staleTime: 60_000,
+  });
   const catalogQuery = useQuery({
     queryKey: queryKeys.connection.voiceCatalog(modelId),
     queryFn: () => workspace.getCatalog(modelId),
@@ -60,8 +94,9 @@ export function VoicesSettingsPage({
     setCatalog(catalogQuery.isError ? null : (catalogQuery.data ?? null));
   }, [catalogQuery.data, catalogQuery.isError, modelId]);
 
-  const speechModels =
-    workspace.catalog.status === "ready"
+  const speechModels = otherService
+    ? (otherSpeechCatalogQuery.data?.models ?? [])
+    : workspace.catalog.status === "ready"
       ? workspace.catalog.catalog.models
       : [];
   const selectedSpeechModel = speechModels.find(
@@ -80,7 +115,10 @@ export function VoicesSettingsPage({
     () => groupPresentedVoices(filteredVoices.slice(0, 100)),
     [filteredVoices],
   );
+  // Voice tests synthesize on the first service, so only its voices can be
+  // auditioned here.
   const auditionReady = Boolean(
+    !otherService &&
     workspace.connection?.configured &&
     workspace.connection.baseUrl &&
     modelId &&
@@ -172,6 +210,11 @@ export function VoicesSettingsPage({
           {workspace.error}
         </p>
       ) : null}
+      {otherSpeechCatalogQuery.isError ? (
+        <p className={styles.error} role="alert">
+          {otherSpeechCatalogQuery.error.message}
+        </p>
+      ) : null}
 
       <section className={styles.catalog}>
         <div className={styles.sectionHeading}>
@@ -188,6 +231,31 @@ export function VoicesSettingsPage({
             <span>{filteredVoices.length} matching voices</span>
           </div>
         </div>
+        {services.length > 1 ? (
+          <label className={styles.voiceTestScript}>
+            Speech service
+            <select
+              value={chosenService?.serviceId ?? services[0]?.serviceId ?? ""}
+              onChange={(event) => {
+                setChosenServiceId(event.target.value);
+                setCatalogSearch("");
+                setAuditionError("");
+                setFavoriteError("");
+              }}
+            >
+              {services.map((service) => (
+                <option key={service.serviceId} value={service.serviceId}>
+                  {`${service.shortName} (${SPEECH_SERVICE_KIND_LABELS[service.backendId]})`}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {otherService ? (
+          <p className={styles.serviceOrderNote}>
+            {`Favorites are saved for the model of ${otherService.shortName}. Voice tests use the first speech service, so they are available only for it.`}
+          </p>
+        ) : null}
         <label className={styles.voiceTestScript}>
           Voice test script
           <textarea
