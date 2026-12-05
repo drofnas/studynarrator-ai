@@ -5,8 +5,10 @@ import {
   RedactedConnectionDiagnosticsSchema,
   SpeechBackendConnectionSchema,
   SpeechCatalogSchema,
+  SpeechServiceCollectionSchema,
   VoiceCatalogSchema,
   type SpeechBackendConnectionClient,
+  type SpeechServiceClient,
   type StudyNarratorBridge,
   type VoiceCatalogClient,
 } from "@studynarrator/shared-types";
@@ -100,6 +102,55 @@ export function createRestConnectionClient(
   };
 }
 
+/**
+ * REST client for ordered speech-service management (ADR 0003). Failures
+ * reject with a ConnectionClientError carrying the boundary `code`
+ * (`NOT_FOUND`, `CONFLICT`, `VALIDATION_ERROR`, `CONNECTION_CONFIGURATION`)
+ * and HTTP `status`.
+ */
+export function createRestSpeechServiceClient(
+  fetchInput: typeof fetch = fetch,
+): SpeechServiceClient {
+  const request = createRequest(fetchInput);
+  const servicePath = (serviceId: string) =>
+    `/api/speech-services/${encodeURIComponent(serviceId)}`;
+  return {
+    list: async () =>
+      await request("/api/speech-services", SpeechServiceCollectionSchema),
+    create: async (input) =>
+      await request("/api/speech-services", SpeechBackendConnectionSchema, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    update: async (serviceId, input) =>
+      await request(servicePath(serviceId), SpeechBackendConnectionSchema, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      }),
+    remove: async (serviceId) =>
+      await request(servicePath(serviceId), SpeechServiceCollectionSchema, {
+        method: "DELETE",
+      }),
+    reorder: async (input) =>
+      await request(
+        "/api/speech-services/order",
+        SpeechServiceCollectionSchema,
+        { method: "PUT", body: JSON.stringify(input) },
+      ),
+    test: async (serviceId) =>
+      await request(
+        `${servicePath(serviceId)}/test`,
+        ConnectionTestSummarySchema,
+        { method: "POST" },
+      ),
+    exportDiagnostics: async (serviceId) =>
+      await request(
+        `${servicePath(serviceId)}/diagnostics`,
+        RedactedConnectionDiagnosticsSchema,
+      ),
+  };
+}
+
 export function createRestVoiceCatalogClient(
   fetchInput: typeof fetch = fetch,
 ): VoiceCatalogClient {
@@ -123,6 +174,15 @@ export function resolveConnectionClient(
 ): SpeechBackendConnectionClient {
   return (
     browserWindow.studyNarrator?.connection ?? createRestConnectionClient()
+  );
+}
+
+export function resolveSpeechServiceClient(
+  browserWindow: Window = window,
+): SpeechServiceClient {
+  return (
+    browserWindow.studyNarrator?.speechServices ??
+    createRestSpeechServiceClient()
   );
 }
 

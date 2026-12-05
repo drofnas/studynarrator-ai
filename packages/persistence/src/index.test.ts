@@ -15,6 +15,7 @@ import {
   listBackups,
   listPersistenceBackups,
   MigrationFailureError,
+  PersistenceConflictError,
   PersistenceNotFoundError,
   pruneBackups,
   STUDYNARRATOR_MIGRATIONS,
@@ -375,6 +376,329 @@ describe("migration 14", () => {
   });
 });
 
+describe("migration 16", () => {
+  async function v15WithSpeakers() {
+    const databasePath = await temporaryDatabase("studynarrator-v15-services-");
+    const v15 = await migrateDatabase({
+      Database: DatabaseAdapter,
+      databasePath,
+      migrations: STUDYNARRATOR_MIGRATIONS.slice(0, 15),
+    });
+    const timestamp = "2026-12-01T00:00:00.000Z";
+    v15.database
+      .prepare(
+        "UPDATE speech_backend_connection SET base_url = ?, default_model_id = ?, default_voice_id = ?, last_tested_at = ?, updated_at = ? WHERE singleton_id = 1",
+      )
+      .run("http://127.0.0.1:8000", "kokoro", "af_heart", timestamp, timestamp);
+    v15.database
+      .prepare(
+        "INSERT INTO projects (id, name, description, script_source, script_hash, created_at, updated_at) VALUES (?, 'P', '', '', ?, ?, ?)",
+      )
+      .run(projectId, "a".repeat(64), timestamp, timestamp);
+    const insertSpeaker = v15.database.prepare(`
+      INSERT INTO speaker_mappings (
+        project_id, speaker_id, ordinal, display_name, voice_id, voice_override, speed, gain_db, role_description, sample_text
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, 0, '', '')
+    `);
+    insertSpeaker.run(projectId, "teacher", 0, "Teacher", "af_sky", 1);
+    insertSpeaker.run(projectId, "student", 1, "Student", null, 0);
+    v15.database.close();
+    return { databasePath, timestamp };
+  }
+
+  it("moves the connection into the first service and keeps saved voices on it", async () => {
+    const { databasePath, timestamp } = await v15WithSpeakers();
+
+    const upgraded = await migrateDatabase({
+      Database: DatabaseAdapter,
+      databasePath,
+    });
+
+    expect(upgraded.appliedVersions).toEqual([16]);
+    expect(upgraded.backupPath).toContain("-v0015-to-v0016-");
+    const database = upgraded.database as Database.Database;
+    expect(
+      database
+        .prepare(
+          "SELECT id, short_name, backend_id, position, base_url, default_model_id, default_voice_id, last_tested_at, updated_at FROM speech_services",
+        )
+        .all(),
+    ).toEqual([
+      {
+        id: "speaches",
+        short_name: "speaches",
+        backend_id: "speaches",
+        position: 0,
+        base_url: "http://127.0.0.1:8000",
+        default_model_id: "kokoro",
+        default_voice_id: "af_heart",
+        last_tested_at: timestamp,
+        updated_at: timestamp,
+      },
+    ]);
+    expect(
+      database
+        .prepare(
+          "SELECT speaker_id, voice_id, voice_override, service_id, delivery FROM speaker_mappings ORDER BY ordinal",
+        )
+        .all(),
+    ).toEqual([
+      {
+        speaker_id: "teacher",
+        voice_id: "af_sky",
+        voice_override: 1,
+        service_id: "speaches",
+        delivery: null,
+      },
+      {
+        speaker_id: "student",
+        voice_id: null,
+        voice_override: 0,
+        service_id: null,
+        delivery: null,
+      },
+    ]);
+    expect(
+      database
+        .prepare("SELECT name FROM sqlite_master WHERE name = ?")
+        .get("speech_backend_connection"),
+    ).toBeUndefined();
+    expect(() =>
+      database
+        .prepare(
+          "UPDATE speaker_mappings SET service_id = 'missing' WHERE speaker_id = 'teacher'",
+        )
+        .run(),
+    ).toThrow(/FOREIGN KEY constraint failed/u);
+    expect(() =>
+      database
+        .prepare(
+          "INSERT INTO speech_services (id, short_name, backend_id, position, timeout_seconds, retry_count, response_format, supplied_url_form, created_at, updated_at) VALUES ('other', 'SPEACHES', 'mlxAudio', 1, 1, 0, 'wav', 'unconfigured', 'x', 'x')",
+        )
+        .run(),
+    ).toThrow(/UNIQUE constraint failed/u);
+    database.close();
+  });
+
+  it("exposes the migrated service through the repository unchanged", async () => {
+    const { databasePath } = await v15WithSpeakers();
+
+    const repository = await openStudyNarratorRepository({
+      Database: DatabaseAdapter,
+      databasePath,
+    });
+
+    expect(repository.listSpeechServices()).toEqual([
+      expect.objectContaining({
+        serviceId: "speaches",
+        shortName: "speaches",
+        position: 0,
+        backendId: "speaches",
+        baseUrl: "http://127.0.0.1:8000",
+        defaultModelId: "kokoro",
+        defaultVoiceId: "af_heart",
+      }),
+    ]);
+    expect(repository.getSpeechBackendConnection()).toEqual(
+      repository.getSpeechService("speaches"),
+    );
+    expect(repository.getProject(projectId).speakerMappings).toEqual([
+      expect.objectContaining({
+        speakerId: "teacher",
+        serviceId: "speaches",
+        delivery: null,
+      }),
+      expect.objectContaining({
+        speakerId: "student",
+        serviceId: null,
+        delivery: null,
+      }),
+    ]);
+    repository.close();
+  });
+});
+
+describe("speech services", () => {
+  async function openRepository() {
+    return openStudyNarratorRepository({
+      Database: DatabaseAdapter,
+      databasePath: await temporaryDatabase("studynarrator-services-"),
+      now: () => new Date("2026-12-04T00:00:00.000Z"),
+      idFactory: ids(projectId, lexiconId),
+    });
+  }
+  const mlxInput = {
+    kind: "mlxAudio" as const,
+    shortName: "MLX",
+    baseUrl: "http://127.0.0.1:8001",
+    defaultModelId: "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16",
+    defaultVoiceId: "ryan",
+  };
+
+  it("creates, renames, reorders, and tests services by ID", async () => {
+    const repository = await openRepository();
+
+    const mlx = repository.createSpeechService(mlxInput, "root");
+    expect(mlx).toMatchObject({
+      shortName: "mlx",
+      backendId: "mlxAudio",
+      position: 1,
+      configured: true,
+      lastTestSummary: null,
+    });
+    expect(
+      repository.replaceSpeechService(
+        mlx.serviceId,
+        {
+          shortName: "qwen",
+          baseUrl: mlxInput.baseUrl,
+          defaultModelId: mlxInput.defaultModelId,
+          defaultVoiceId: "vivian",
+        },
+        "root",
+      ),
+    ).toMatchObject({ shortName: "qwen", defaultVoiceId: "vivian" });
+
+    const reordered = repository.reorderSpeechServices({
+      serviceIds: [mlx.serviceId, "speaches"],
+    });
+    expect(
+      reordered.map(({ shortName, position }) => [shortName, position]),
+    ).toEqual([
+      ["qwen", 0],
+      ["speaches", 1],
+    ]);
+    expect(repository.getSpeechBackendConnection().serviceId).toBe(
+      mlx.serviceId,
+    );
+    repository.close();
+  });
+
+  it("rejects duplicate short names, incomplete orders, and deleting the last service", async () => {
+    const repository = await openRepository();
+    const mlx = repository.createSpeechService(mlxInput, "root");
+
+    expect(() =>
+      repository.createSpeechService(
+        { ...mlxInput, shortName: "Speaches" },
+        "root",
+      ),
+    ).toThrow(PersistenceConflictError);
+    expect(() =>
+      repository.replaceSpeechService(
+        mlx.serviceId,
+        {
+          shortName: "speaches",
+          baseUrl: null,
+          defaultModelId: null,
+          defaultVoiceId: null,
+        },
+        "unconfigured",
+      ),
+    ).toThrow(PersistenceConflictError);
+    expect(() =>
+      repository.reorderSpeechServices({ serviceIds: ["speaches"] }),
+    ).toThrow(PersistenceConflictError);
+    expect(() => repository.getSpeechService("missing")).toThrow(
+      PersistenceNotFoundError,
+    );
+    expect(() => repository.getSpeechService("../bad id")).toThrow(
+      PersistenceNotFoundError,
+    );
+
+    expect(
+      repository
+        .deleteSpeechService("speaches")
+        .map(({ serviceId, position }) => [serviceId, position]),
+    ).toEqual([[mlx.serviceId, 0]]);
+    expect(() => repository.deleteSpeechService(mlx.serviceId)).toThrow(
+      PersistenceConflictError,
+    );
+    repository.close();
+  });
+
+  it("saves speaker services and deliveries, clears a deleted service, and rejects unknown ones", async () => {
+    const repository = await openRepository();
+    const mlx = repository.createSpeechService(mlxInput, "root");
+    const project = repository.createProject({ name: "Mixed voices" });
+    const speaker = {
+      speakerId: "alice",
+      displayName: "Alice",
+      voiceId: "vivian",
+      voiceOverride: true,
+      serviceId: mlx.serviceId,
+      delivery: "warm, friendly",
+      speed: 1,
+      gainDb: 0,
+      roleDescription: "",
+      sampleText: "",
+    };
+    const replace = (speakerMappings: (typeof speaker)[]) =>
+      repository.replaceProject(project.id, {
+        name: project.name,
+        description: "",
+        scriptSource: "[speaker_alice|mlx:vivian] Hi.",
+        speakerMappings,
+        lexiconEntries: [],
+      });
+
+    expect(replace([speaker]).speakerMappings[0]).toMatchObject({
+      serviceId: mlx.serviceId,
+      delivery: "warm, friendly",
+    });
+    expect(() => replace([{ ...speaker, serviceId: "missing" }])).toThrow(
+      PersistenceNotFoundError,
+    );
+    repository.deleteSpeechService(mlx.serviceId);
+    expect(repository.getProject(project.id).speakerMappings[0]).toMatchObject({
+      serviceId: null,
+      voiceId: "vivian",
+    });
+    repository.close();
+  });
+
+  it("records a test result on one service only", async () => {
+    const repository = await openRepository();
+    const mlx = repository.createSpeechService(mlxInput, "root");
+    const before = repository.getSpeechService("speaches");
+    const summary = {
+      schemaVersion: 1 as const,
+      overall: "connected" as const,
+      testedAt: "2026-12-04T01:00:00.000Z",
+      httpStatus: 200,
+      stages: (
+        [
+          "url",
+          "dns",
+          "tcp",
+          "http",
+          "authentication",
+          "model",
+          "voice",
+          "audio",
+        ] as const
+      ).map((stage) => ({
+        stage,
+        status: "pass" as const,
+        code: "ok",
+        message: "ok",
+        durationMs: 0,
+      })),
+      availableModelIds: [],
+      availableVoiceIds: null,
+    };
+
+    expect(
+      repository.recordSpeechServiceTest(mlx.serviceId, summary),
+    ).toMatchObject({
+      lastTestedAt: summary.testedAt,
+      lastSuccessfulTestAt: summary.testedAt,
+    });
+    expect(repository.getSpeechService("speaches")).toEqual(before);
+    repository.close();
+  });
+});
+
 describe("database baseline", () => {
   it("applies current migrations, seeds singleton defaults, and reopens idempotently", async () => {
     const databasePath = await temporaryDatabase("studynarrator-v1-baseline-");
@@ -400,11 +724,12 @@ describe("database baseline", () => {
       { version: 13, name: "remove-render-artifact-provenance" },
       { version: 14, name: "global-lexicon-requested-pronunciations" },
       { version: 15, name: "speaker-voice-override" },
+      { version: 16, name: "multiple-speech-services" },
     ]);
     expect(first.appliedVersions).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
     ]);
-    expect(first.databaseSchemaVersion).toBe(15);
+    expect(first.databaseSchemaVersion).toBe(16);
     expect(first.backupPath).toBeNull();
     expect(
       first.database.prepare("SELECT version FROM schema_migrations").all(),
@@ -424,15 +749,23 @@ describe("database baseline", () => {
       { version: 13 },
       { version: 14 },
       { version: 15 },
+      { version: 16 },
     ]);
     expect(
       first.database
         .prepare(
-          "SELECT singleton_id, base_url, supplied_url_form FROM speech_backend_connection",
+          "SELECT id, short_name, backend_id, position, base_url, supplied_url_form FROM speech_services",
         )
         .all(),
     ).toEqual([
-      { singleton_id: 1, base_url: null, supplied_url_form: "unconfigured" },
+      {
+        id: "speaches",
+        short_name: "speaches",
+        backend_id: "speaches",
+        position: 0,
+        base_url: null,
+        supplied_url_form: "unconfigured",
+      },
     ]);
     expect(
       first.database
@@ -537,7 +870,9 @@ describe("database baseline", () => {
       Database: DatabaseAdapter,
       databasePath,
     });
-    expect(upgraded.appliedVersions).toEqual([8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(upgraded.appliedVersions).toEqual([
+      8, 9, 10, 11, 12, 13, 14, 15, 16,
+    ]);
     expect(
       upgraded.database
         .prepare(
@@ -749,8 +1084,8 @@ describe("database baseline", () => {
       Database: DatabaseAdapter,
       databasePath,
     });
-    expect(upgraded.appliedVersions).toEqual([11, 12, 13, 14, 15]);
-    expect(upgraded.databaseSchemaVersion).toBe(15);
+    expect(upgraded.appliedVersions).toEqual([11, 12, 13, 14, 15, 16]);
+    expect(upgraded.databaseSchemaVersion).toBe(16);
     expect(
       upgraded.database
         .prepare(
@@ -867,7 +1202,7 @@ describe("database baseline", () => {
       Database: DatabaseAdapter,
       databasePath,
     });
-    expect(upgraded.appliedVersions).toEqual([10, 11, 12, 13, 14, 15]);
+    expect(upgraded.appliedVersions).toEqual([10, 11, 12, 13, 14, 15, 16]);
     expect(
       upgraded.database
         .prepare(
@@ -994,8 +1329,8 @@ describe("database baseline", () => {
       Database: DatabaseAdapter,
       databasePath,
     });
-    expect(upgraded.appliedVersions).toEqual([12, 13, 14, 15]);
-    expect(upgraded.databaseSchemaVersion).toBe(15);
+    expect(upgraded.appliedVersions).toEqual([12, 13, 14, 15, 16]);
+    expect(upgraded.databaseSchemaVersion).toBe(16);
     expect(
       upgraded.database
         .prepare(
@@ -1299,7 +1634,7 @@ describe("database baseline", () => {
       Database: DatabaseAdapter,
       databasePath,
     });
-    expect(upgraded.appliedVersions).toEqual([15]);
+    expect(upgraded.appliedVersions).toEqual([15, 16]);
     expect(upgraded.backupPath).not.toBeNull();
     const database = upgraded.database as Database.Database;
     expect(
@@ -1444,10 +1779,10 @@ describe("database baseline", () => {
       logger,
     });
     expect(upgraded.appliedVersions).toEqual([
-      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
     ]);
-    expect(upgraded.databaseSchemaVersion).toBe(15);
-    expect(upgraded.backupPath).toContain("-v0002-to-v0015-");
+    expect(upgraded.databaseSchemaVersion).toBe(16);
+    expect(upgraded.backupPath).toContain("-v0002-to-v0016-");
     if (upgraded.backupPath === null)
       throw new Error("Expected the migration backup path.");
     expect(logger.info).toHaveBeenNthCalledWith(
@@ -1456,7 +1791,7 @@ describe("database baseline", () => {
         event: "database-migration-backup-created",
         backupPath: upgraded.backupPath,
         fromDatabaseSchemaVersion: 2,
-        toDatabaseSchemaVersion: 15,
+        toDatabaseSchemaVersion: 16,
       },
       "Database migration backup created",
     );
@@ -1580,6 +1915,15 @@ describe("database baseline", () => {
     expect(logger.info).toHaveBeenNthCalledWith(
       15,
       {
+        event: "database-migration-applied",
+        migrationVersion: 16,
+        migrationName: "multiple-speech-services",
+      },
+      "Database migration applied",
+    );
+    expect(logger.info).toHaveBeenNthCalledWith(
+      16,
+      {
         event: "database-backups-pruned",
         removedCount: 0,
         retainedCount: 1,
@@ -1679,13 +2023,13 @@ describe("database baseline", () => {
       databasePath,
     });
     expect(upgraded.appliedVersions).toEqual([
-      4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
     ]);
-    expect(upgraded.databaseSchemaVersion).toBe(15);
+    expect(upgraded.databaseSchemaVersion).toBe(16);
     expect(
       upgraded.database
         .prepare(
-          "SELECT base_url, default_model_id, default_voice_id, backend_id, created_at, updated_at FROM speech_backend_connection WHERE singleton_id = 1",
+          "SELECT base_url, default_model_id, default_voice_id, backend_id, created_at, updated_at FROM speech_services WHERE id = 'speaches'",
         )
         .get(),
     ).toEqual({
@@ -1741,13 +2085,9 @@ describe("database baseline", () => {
     );
     expect(tables.filter((table) => table.startsWith("legacy_"))).toEqual([]);
     expect(
-      columns(
-        migrated.database as Database.Database,
-        "speech_backend_connection",
-      ),
+      columns(migrated.database as Database.Database, "speech_services"),
     ).not.toEqual(
       expect.arrayContaining([
-        "id",
         "name",
         "source",
         "api_key_reference",
@@ -1764,7 +2104,7 @@ describe("database baseline", () => {
     migrated.database.close();
   });
 
-  it.each([1, 16])(
+  it.each([1, 17])(
     "rejects an unsupported pre-release schema %d database without deleting it",
     async (version) => {
       const databasePath = await temporaryDatabase(
@@ -1823,7 +2163,7 @@ describe("database baseline", () => {
       .run();
     baseline.database.close();
     const failing: Migration = {
-      version: 16,
+      version: 17,
       name: "intentional-test-failure",
       up(database) {
         database.exec(
@@ -1843,7 +2183,7 @@ describe("database baseline", () => {
       failure = error as MigrationFailureError;
     }
     expect(failure).toBeInstanceOf(MigrationFailureError);
-    expect(failure?.backupPath).toContain("-v0015-to-v0016-");
+    expect(failure?.backupPath).toContain("-v0016-to-v0017-");
     expect((await stat(failure!.backupPath!)).mode & 0o777).toBe(0o600);
     expect((await readFile(failure!.backupPath!)).byteLength).toBeGreaterThan(
       0,
@@ -2003,7 +2343,7 @@ describe("StudyNarratorRepository", () => {
     });
     expect(first.status()).toMatchObject({
       contractVersion: 1,
-      databaseSchemaVersion: 15,
+      databaseSchemaVersion: 16,
     });
     const created = first.createProject({
       name: "Persistence restart proof",
@@ -2337,7 +2677,7 @@ describe("StudyNarratorRepository", () => {
     });
     expect(repository.runMarker()).toMatchObject({
       markerKey: "runtime.storage-self-test",
-      migrationVersion: 15,
+      migrationVersion: 16,
     });
     const project = repository.createProject({ name: "Rendered" });
     repository.replaceProject(project.id, {

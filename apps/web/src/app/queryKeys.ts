@@ -16,6 +16,20 @@ export const queryKeys = {
     setup: () => [...connection, "setup"] as const,
     voiceCatalog: (modelId: string) =>
       [...connection, "voice-catalog", modelId] as const,
+    speechCatalog: (input: {
+      kind: string;
+      baseUrl: string;
+      timeoutSeconds: number;
+      retryCount: number;
+    }) =>
+      [
+        ...connection,
+        "speech-catalog",
+        input.kind,
+        input.baseUrl,
+        input.timeoutSeconds,
+        input.retryCount,
+      ] as const,
   },
   persistence: {
     all: persistence,

@@ -5,11 +5,13 @@ import {
   DEFAULT_PARAGRAPH_PAUSE_ID,
   IgnoredDiagnosticSchema,
   LexiconEntrySchema,
+  SpeakerDeliverySchema,
   SpeakerIdSchema,
   SupportedPauseIdSchema,
 } from "./contracts.js";
+import { SpeechServiceIdSchema } from "./connections.js";
 
-export const DATABASE_SCHEMA_VERSION = 15;
+export const DATABASE_SCHEMA_VERSION = 16;
 export const PERSISTENCE_CONTRACT_VERSION = 1;
 export const PERSISTENCE_CHANNELS = Object.freeze({
   status: "persistence.status",
@@ -127,6 +129,12 @@ const SpeakerMappingSchema = z
     // voice hint. Optional so render snapshots written before schema v15
     // still parse and keep their recorded hashes; absent means false.
     voiceOverride: z.boolean().optional(),
+    // The speech service that serves voiceId (ADR 0003). Null or absent means
+    // the first service, which is how mappings saved before schema v16 render.
+    serviceId: SpeechServiceIdSchema.nullable().optional(),
+    // Default delivery (emotion/style) for this speaker when the script's
+    // directive sets none. Sent only to services that support it.
+    delivery: SpeakerDeliverySchema.nullable().optional(),
     speed: z.number().positive().max(4),
     gainDb: z.number().min(-60).max(24),
     roleDescription: z.string().max(5_000),

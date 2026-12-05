@@ -8,18 +8,24 @@ import {
   buildSkillPackageFiles,
   type LexiconEntry,
   type ScriptGenerationContext,
+  type ScriptGenerationService as ScriptGenerationSpeechService,
   type ScriptGenerationVoice,
   type ScriptPromptKind,
 } from "@studynarrator/core";
 import {
   PromptDocumentSchema,
   ProjectIdSchema,
+  SPEECH_SERVICE_KIND_LABELS,
+  SPEECH_SERVICE_KIND_SUPPORTS_DELIVERY,
   type PromptDocument,
   type ProjectDetail,
+  type SpeechBackendConnection,
   type SystemTimingConfiguration,
 } from "@studynarrator/shared-types";
+import { knownMlxAudioVoices } from "@studynarrator/speaches-adapter";
 import { KOKORO_V1_VOICE_CATALOG } from "./kokoroCatalog.js";
 import type { PersistenceRepository } from "./persistence.js";
+import type { SpeechServiceRepository } from "./speechServices.js";
 
 /** Kokoro voices the prompt kit offers as speaker script defaults. */
 const SCRIPT_GENERATION_VOICES: readonly ScriptGenerationVoice[] =
@@ -27,6 +33,38 @@ const SCRIPT_GENERATION_VOICES: readonly ScriptGenerationVoice[] =
     voiceId,
     language: language ?? "Other",
   }));
+
+/**
+ * The configured speech services in order, with the voices the prompt kit
+ * may offer for each (ADR 0003): the bundled Kokoro list for a Speaches
+ * service on Kokoro (or with no model yet), and the known voices of an MLX
+ * Audio model. Other models list no voices.
+ */
+function scriptGenerationServices(
+  services: readonly SpeechBackendConnection[],
+): ScriptGenerationSpeechService[] {
+  return services.map((service) => {
+    const modelId = service.defaultModelId;
+    const voices: ScriptGenerationVoice[] =
+      service.backendId === "mlxAudio"
+        ? (modelId === null ? [] : (knownMlxAudioVoices(modelId) ?? [])).map(
+            ({ voiceId, language }) => ({
+              voiceId,
+              language: language ?? "Multilingual",
+            }),
+          )
+        : modelId === null || modelId === KOKORO_V1_VOICE_CATALOG.modelId
+          ? [...SCRIPT_GENERATION_VOICES]
+          : [];
+    return {
+      shortName: service.shortName,
+      label: `${SPEECH_SERVICE_KIND_LABELS[service.backendId]}${modelId === null ? "" : ` (\`${modelId}\`)`}`,
+      supportsDelivery:
+        SPEECH_SERVICE_KIND_SUPPORTS_DELIVERY[service.backendId],
+      voices,
+    };
+  });
+}
 
 type ScriptGenerationServiceErrorCode =
   "SCRIPT_GENERATION_NOT_FOUND" | "SCRIPT_GENERATION_STORAGE";
@@ -142,12 +180,14 @@ function promptDocument(
   project: ProjectDetail | undefined,
   kind: ScriptPromptKind,
   entries: readonly LexiconEntry[],
+  services: readonly ScriptGenerationSpeechService[],
 ): PromptDocument {
   const content = buildExternalLlmPrompt({
     kind,
     context: generationContext(timing, project),
     lexiconEntries: entries,
     voices: SCRIPT_GENERATION_VOICES,
+    services,
   });
   return PromptDocumentSchema.parse({
     kind,
@@ -160,7 +200,13 @@ function promptDocument(
 
 export function createScriptGenerationService(dependencies: {
   repository: ScriptGenerationRepository;
+  /** Ordered speech services whose short names and voices the kit teaches. */
+  speechServices?: Pick<SpeechServiceRepository, "listSpeechServices">;
 }): ScriptGenerationService {
+  const services = (): ScriptGenerationSpeechService[] =>
+    scriptGenerationServices(
+      dependencies.speechServices?.listSpeechServices() ?? [],
+    );
   const load = (
     projectIdInput: string | null,
   ): {
@@ -189,7 +235,7 @@ export function createScriptGenerationService(dependencies: {
         const kind = ScriptPromptKindSchema.parse(kindInput);
         const { project, timing, entries } = load(projectIdInput);
         return await Promise.resolve(
-          promptDocument(timing, project, kind, entries),
+          promptDocument(timing, project, kind, entries, services()),
         );
       } catch (error) {
         throw safeError(error);
@@ -199,7 +245,13 @@ export function createScriptGenerationService(dependencies: {
       try {
         const kind = ScriptPromptKindSchema.parse(kindInput);
         const { project, timing, entries } = load(projectIdInput);
-        const document = promptDocument(timing, project, kind, entries);
+        const document = promptDocument(
+          timing,
+          project,
+          kind,
+          entries,
+          services(),
+        );
         const content = contentInput ?? document.content;
         const bytes = strToU8(content);
         return await Promise.resolve({
@@ -221,6 +273,7 @@ export function createScriptGenerationService(dependencies: {
           context: generationContext(timing, project),
           lexiconEntries: entries,
           voices: SCRIPT_GENERATION_VOICES,
+          services: services(),
         })) {
           archiveEntries[file.path] = [
             strToU8(file.content),

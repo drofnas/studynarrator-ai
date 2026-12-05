@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { SpeachesSynthesisError } from "@studynarrator/speaches-adapter";
 import type { SpeechCache } from "@studynarrator/rendering";
-import { GLOBAL_LEXICON_BUILT_INS } from "@studynarrator/shared-types";
+import {
+  GLOBAL_LEXICON_BUILT_INS,
+  type SpeechBackendConnection,
+} from "@studynarrator/shared-types";
 import {
   createScratchpadService,
   type ScratchpadRepository,
@@ -9,7 +12,11 @@ import {
 import { APPLICATION_SERVICE_MANIFEST } from "./serviceManifest.js";
 
 const timestamp = "2026-08-12T12:00:00.000Z";
-const connection = {
+const connection: SpeechBackendConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
+  backendId: "speaches",
   baseUrl: "http://127.0.0.1:8000",
   suppliedUrlForm: "root" as const,
   configured: true,
@@ -32,9 +39,28 @@ const namedSenseDefaults = GLOBAL_LEXICON_BUILT_INS.filter(
   updatedAt: timestamp,
 }));
 
-function repository(): ScratchpadRepository {
+function repository(
+  services: SpeechBackendConnection[] = [
+    connection,
+    {
+      ...connection,
+      serviceId: "mlx-service",
+      shortName: "mlx",
+      position: 1,
+      backendId: "mlxAudio",
+      baseUrl: "http://127.0.0.1:9000",
+    },
+  ],
+): ScratchpadRepository {
   return {
-    getSpeechBackendConnection: vi.fn(() => connection),
+    listSpeechServices: vi.fn(() => services),
+    getSpeechService: vi.fn((serviceId: string) => {
+      const service = services.find(
+        (candidate) => candidate.serviceId === serviceId,
+      );
+      if (!service) throw new Error("The speech service was not found.");
+      return service;
+    }),
     listGlobalLexicon: vi.fn(() => [
       {
         id: "sql",
@@ -181,6 +207,7 @@ describe("scratchpad service", () => {
     });
     expect(synthesize).toHaveBeenCalledWith(
       expect.objectContaining({
+        kind: "speaches",
         baseUrl: connection.baseUrl,
         modelId: "model",
         voiceId: "voice",
@@ -201,7 +228,8 @@ describe("scratchpad service", () => {
     expect(retainScratchpad).toHaveBeenCalledWith("a".repeat(64));
     expect(JSON.stringify(result)).not.toContain("test-secret-must-not-appear");
     expect(
-      (store.recordConnectionTest as ReturnType<typeof vi.fn>).mock.calls,
+      (store as unknown as { recordConnectionTest: ReturnType<typeof vi.fn> })
+        .recordConnectionTest.mock.calls,
     ).toHaveLength(0);
   });
 
@@ -347,6 +375,43 @@ describe("scratchpad service", () => {
         applyGlobalLexicon: false,
       }),
     ).rejects.toMatchObject({ code: "SCRATCHPAD_CONFIGURATION" });
+    expect(synthesize).not.toHaveBeenCalled();
+  });
+  it("uses the first service in order and names it without its address when unconfigured", async () => {
+    // Arrange
+    const sentinel = "sentinel-scratchpad-secret-0b7e";
+    const synthesize = vi.fn();
+    const service = createScratchpadService({
+      repository: repository([
+        { ...connection, shortName: "kokoro", baseUrl: null },
+        {
+          ...connection,
+          serviceId: "other",
+          position: 1,
+          baseUrl: `http://${sentinel}.invalid`,
+        },
+      ]),
+      cache: speechCache().cache,
+      synthesize,
+    });
+
+    // Act
+    const failure = (await service
+      .preview({
+        modelId: "model",
+        voiceId: "voice",
+        speed: 1,
+        text: "Hello.",
+        applyGlobalLexicon: false,
+      })
+      .catch((error: unknown) => error)) as Error;
+
+    // Assert
+    expect(failure).toMatchObject({
+      code: "SCRATCHPAD_CONFIGURATION",
+      message: "The speech service kokoro needs a server address.",
+    });
+    expect(JSON.stringify(failure)).not.toContain(sentinel);
     expect(synthesize).not.toHaveBeenCalled();
   });
 });

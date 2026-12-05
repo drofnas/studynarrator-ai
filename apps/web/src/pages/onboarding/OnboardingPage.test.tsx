@@ -14,6 +14,9 @@ import { App } from "@/app/App.js";
 
 const timestamp = "2026-08-12T12:00:00.000Z";
 const emptyConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
   backendId: "speaches" as const,
   baseUrl: null,
   suppliedUrlForm: "unconfigured" as const,

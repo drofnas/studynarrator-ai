@@ -489,6 +489,17 @@
 .speakerTable td:nth-child(4) {
   width: 15%;
 }
+.speakerTable.speakerTableServices {
+  min-width: 1080px;
+}
+.speakerTable.speakerTableServices th:nth-child(n),
+.speakerTable.speakerTableServices td:nth-child(n) {
+  width: auto;
+}
+.deliveryUnsupported {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
 .speakerTable input,
 .speakerTable select {
   min-width: 0;

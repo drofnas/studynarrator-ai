@@ -71,12 +71,25 @@ class MemoryRepository implements RenderRepository {
   calibrationUpsertFailure: Error | null = null;
   artifactReplacementFailure: Error | null = null;
   persistedSpeechAudioDurationMs: number | null | undefined;
+  services: SpeechBackendConnection[];
   constructor(
     readonly connection: SpeechBackendConnection,
     readonly project: ProjectDetail,
-  ) {}
+  ) {
+    this.services = [connection];
+  }
   getSpeechBackendConnection() {
-    return this.connection;
+    return this.services[0] ?? this.connection;
+  }
+  listSpeechServices() {
+    return this.services;
+  }
+  getSpeechService(serviceId: string) {
+    const service = this.services.find(
+      (candidate) => candidate.serviceId === serviceId,
+    );
+    if (!service) throw new Error("The speech service was not found.");
+    return service;
   }
   getProject(id: string) {
     if (id !== this.project.id) throw new Error("missing");
@@ -190,6 +203,7 @@ async function fixture(
     now?: () => Date;
     projectName?: string;
     createIdFailureAt?: number;
+    multiService?: boolean;
   } = {},
 ) {
   const dataDirectory = await mkdtemp(join(tmpdir(), "studynarrator-render-"));
@@ -197,6 +211,7 @@ async function fixture(
   const projectId = "00000000-0000-4000-8000-000000000001";
   const planId = "00000000-0000-4000-8000-000000000002";
   const baseUrl = "http://127.0.0.1:8765";
+  const mlxBaseUrl = "http://127.0.0.1:8766";
   const timestamp = "2026-08-13T12:00:00.000Z";
   const project = {
     contractVersion: 1 as const,
@@ -239,6 +254,24 @@ async function fixture(
     globalLexiconEntries: [],
     ignoredDiagnostics: [],
     connection: { modelId: "model", serverIdentityHash: sha(baseUrl) },
+    ...(options.multiService
+      ? {
+          services: [
+            {
+              serviceId: "speaches",
+              kind: "speaches" as const,
+              modelId: "model",
+              serverIdentityHash: sha(baseUrl),
+            },
+            {
+              serviceId: "mlx-service",
+              kind: "mlxAudio" as const,
+              modelId: "qwen3-tts",
+              serverIdentityHash: sha(mlxBaseUrl),
+            },
+          ],
+        }
+      : {}),
     versions: {
       scriptGrammar: 1,
       cirSchema: 1,
@@ -272,7 +305,15 @@ async function fixture(
         end: { line: 1, column: 21 },
       },
       speakerId: "narrator",
-      voiceId: "voice",
+      ...(!options.multiService
+        ? { voiceId: "voice" }
+        : index % 2 === 0
+          ? { serviceId: "speaches", voiceId: "voice" }
+          : {
+              serviceId: "mlx-service",
+              voiceId: "vivian",
+              delivery: "nervous",
+            }),
       speed,
       gainDb: 0,
       originalText: readableText,
@@ -314,6 +355,9 @@ async function fixture(
   };
   const repository = new MemoryRepository(
     {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl,
       suppliedUrlForm: "root",
@@ -331,6 +375,17 @@ async function fixture(
     },
     project,
   );
+  if (options.multiService)
+    repository.services.push({
+      ...repository.connection,
+      serviceId: "mlx-service",
+      shortName: "mlx",
+      position: 1,
+      backendId: "mlxAudio",
+      baseUrl: mlxBaseUrl,
+      defaultModelId: "qwen3-tts",
+      defaultVoiceId: "vivian",
+    });
   const wav = createPcmSilence(1_000).bytes!;
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   let nextId = 10;
@@ -400,6 +455,7 @@ async function fixture(
     computePlan,
     snapshotJob,
     synthesize,
+    mlxBaseUrl,
   };
 }
 
@@ -1456,5 +1512,116 @@ describe("render coordinator", () => {
     });
     expect(await service.listArtifacts(job.id)).toEqual([]);
     await service.close();
+  });
+  it("synthesizes each frozen entry on its own service and calibrates per model and voice", async () => {
+    // Arrange
+    const { service, repository, projectId, synthesize } = await fixture({
+      multiService: true,
+      speechEntryCount: 2,
+    });
+
+    // Act
+    const completed = await terminal(
+      service,
+      (await service.startProject(projectId)).id,
+    );
+
+    // Assert
+    expect(completed.state).toBe("complete");
+    expect(synthesize).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        serviceId: "speaches",
+        modelId: "model",
+        voiceId: "voice",
+      }),
+    );
+    expect(synthesize.mock.calls[0]?.[0]).not.toHaveProperty("delivery");
+    expect(synthesize).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        serviceId: "mlx-service",
+        modelId: "qwen3-tts",
+        voiceId: "vivian",
+        delivery: "nervous",
+      }),
+    );
+    expect(
+      repository.calibrationUpserts.map(({ modelId, voiceId }) => ({
+        modelId,
+        voiceId,
+      })),
+    ).toEqual([
+      { modelId: "model", voiceId: "voice" },
+      { modelId: "qwen3-tts", voiceId: "vivian" },
+    ]);
+    expect(repository.calibrationReads).toEqual(
+      expect.arrayContaining([{ modelId: "qwen3-tts", voiceId: "vivian" }]),
+    );
+    await service.close();
+  });
+
+  it("checks every frozen service identity, not only the first service", async () => {
+    // Arrange
+    const sentinel = "sentinel-endpoint-secret-c41d";
+    const { service, repository, projectId, logger } = await fixture({
+      multiService: true,
+      speechEntryCount: 2,
+    });
+    repository.services[1] = {
+      ...repository.services[1]!,
+      baseUrl: `http://${sentinel}.invalid:8766`,
+    };
+
+    // Act
+    const job = await terminal(
+      service,
+      (await service.startProject(projectId)).id,
+    );
+
+    // Assert
+    expect(job).toMatchObject({
+      state: "failed",
+      error: { code: "RENDER_VALIDATION_FAILED", retryable: false },
+    });
+    expect(JSON.stringify(job)).not.toContain(sentinel);
+    expect(
+      JSON.stringify([
+        ...logger.info.mock.calls,
+        ...logger.warn.mock.calls,
+        ...logger.error.mock.calls,
+      ]),
+    ).not.toContain(sentinel);
+    await service.close();
+  });
+
+  it("fails safely when a frozen service was removed but tolerates reordering", async () => {
+    // Arrange
+    const removed = await fixture({ multiService: true, speechEntryCount: 2 });
+    removed.repository.services.splice(1, 1);
+    const reordered = await fixture({
+      multiService: true,
+      speechEntryCount: 2,
+    });
+    reordered.repository.services.reverse();
+
+    // Act
+    const removedJob = await terminal(
+      removed.service,
+      (await removed.service.startProject(removed.projectId)).id,
+    );
+    const reorderedJob = await terminal(
+      reordered.service,
+      (await reordered.service.startProject(reordered.projectId)).id,
+    );
+
+    // Assert
+    expect(removedJob).toMatchObject({
+      state: "failed",
+      error: { code: "RENDER_VALIDATION_FAILED" },
+    });
+    expect(reorderedJob.state).toBe("complete");
+    await removed.service.close();
+    await reordered.service.close();
   });
 });

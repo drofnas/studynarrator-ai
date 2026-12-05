@@ -119,7 +119,9 @@ test.describe("Settings and connection diagnostics", () => {
       const tested = page.waitForResponse(
         (response) =>
           response.request().method() === "POST" &&
-          new URL(response.url()).pathname === "/api/connection/test",
+          /^\/api\/speech-services\/[^/]+\/test$/u.test(
+            new URL(response.url()).pathname,
+          ),
         { timeout: scenario === "timeout" ? 20_000 : 10_000 },
       );
       await testButton.click();

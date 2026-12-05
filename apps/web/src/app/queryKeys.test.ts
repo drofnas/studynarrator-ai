@@ -20,5 +20,20 @@ describe("queryKeys", () => {
       "voice-catalog",
       "model-1",
     ]);
+    expect(
+      queryKeys.connection.speechCatalog({
+        kind: "mlxAudio",
+        baseUrl: "http://127.0.0.1:8000",
+        timeoutSeconds: 30,
+        retryCount: 1,
+      }),
+    ).toEqual([
+      "connection",
+      "speech-catalog",
+      "mlxAudio",
+      "http://127.0.0.1:8000",
+      30,
+      1,
+    ]);
   });
 });

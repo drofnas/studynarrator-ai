@@ -12,7 +12,7 @@ Use it to:
 - Export prompt kits for creating or updating scripts with an external language model.
 - Continue authoring while the speech server is offline.
 
-StudyNarrator AI does not bundle a speech engine. It sends synthesis requests to an external [Speaches](https://speaches.ai/) server through the OpenAI-compatible text-to-speech API.
+StudyNarrator AI does not bundle a speech engine. It sends synthesis requests to an external [Speaches](https://speaches.ai/) server through the OpenAI-compatible text-to-speech API, and can also use [MLX Audio](https://github.com/Blaizzy/mlx-audio) servers. Several speech services can be configured in order under **Settings › General**; scripts pick one by its short name, as in `[speaker_alice|mlx:vivian|nervous]`, and services that support it follow the optional delivery. See [Add more speech services](SETUP.md#add-more-speech-services).
 
 > **Beta distribution status:** Docker Web is a supported single-user distribution. Its supported Docker upgrade path retains the `studynarrator-data` named volume mounted at `/data`; application migrations run at startup. Electron is available from source only; unsigned desktop installers are not published, and cross-target native verification remains deferred.
 
@@ -64,7 +64,7 @@ formatting, reports, dependency changes, and cleanup.
 
 ## Application surfaces
 
-The primary navigation is **Projects**, **Prompt Kit**, **Quick Scratchpad**, **Settings**, and **System diagnostics**. Settings contains **General**, **Voices**, **Lexicon**, **Timings**, and **Retention**. Web requests use the manifest-backed `/api` surface for runtime diagnostics, projects, prompt export, previews, render plans and renders, pacing, preferences, the global lexicon, the singleton connection, setup, voice catalogs, Scratchpad, and speech-cache controls. Electron exposes the same operations through its validated public IPC manifest; operation names are contract-tested in both transports.
+The primary navigation is **Projects**, **Prompt Kit**, **Quick Scratchpad**, **Settings**, and **System diagnostics**. Settings contains **General**, **Voices**, **Lexicon**, **Timings**, and **Retention**. Web requests use the manifest-backed `/api` surface for runtime diagnostics, projects, prompt export, previews, render plans and renders, pacing, preferences, the global lexicon, the first-service connection, the ordered speech-service list, setup, voice catalogs, Scratchpad, and speech-cache controls. Electron exposes the same operations through its validated public IPC manifest; operation names are contract-tested in both transports.
 
 Projects can be searched by name or description. On narrow screens, the library
 stacks each project's description and audio statistics beneath its name. The

@@ -39,15 +39,22 @@ export interface SpeechCacheKeyInput {
   speed: number;
   text: string;
   responseFormat: "wav";
+  /**
+   * A delivery (emotion/style) instruction sent with the request. Pass it only
+   * when the backend actually receives it: an absent or blank instruction
+   * leaves the key byte-identical to keys created before deliveries existed.
+   */
+  instruct?: string;
 }
 
 interface NormalizedSpeechCacheInput extends Omit<
   SpeechCacheKeyInput,
-  "serverIdentity" | "text"
+  "serverIdentity" | "text" | "instruct"
 > {
   serverIdentityHash: string;
   normalizedText: string;
   textHash: string;
+  instructHash?: string;
 }
 
 export interface SpeechCacheUsage {
@@ -66,6 +73,8 @@ const SpeechCacheEntryMetadataSchema = z.object({
   voiceId: z.string().min(1),
   speed: z.number().finite(),
   textHash: z.string().regex(CACHE_KEY_PATTERN),
+  // Present only for entries synthesized with a delivery instruction.
+  instructHash: z.string().regex(CACHE_KEY_PATTERN).optional(),
   responseFormat: z.literal("wav"),
   key: z.string().regex(CACHE_KEY_PATTERN),
   audioChecksum: z.string().regex(CACHE_KEY_PATTERN),
@@ -214,6 +223,7 @@ function normalizeSpeechCacheInput(
   ) {
     throw new Error("Speech cache synthesis input is invalid.");
   }
+  const instruct = input.instruct?.normalize("NFC").trim();
   return {
     adapterId: input.adapterId.trim(),
     adapterVersion: input.adapterVersion,
@@ -224,6 +234,7 @@ function normalizeSpeechCacheInput(
     normalizedText,
     textHash: sha256(normalizedText),
     responseFormat: input.responseFormat,
+    ...(instruct ? { instructHash: sha256(instruct) } : {}),
   };
 }
 
@@ -242,6 +253,9 @@ export function createSpeechCacheKey(input: SpeechCacheKeyInput): string {
       speed: normalized.speed,
       textHash: normalized.textHash,
       responseFormat: normalized.responseFormat,
+      ...(normalized.instructHash === undefined
+        ? {}
+        : { instructHash: normalized.instructHash }),
     }),
   );
 }
@@ -264,6 +278,7 @@ function metadataMatchesInput(
     metadata.voiceId === input.voiceId &&
     metadata.speed === input.speed &&
     metadata.textHash === input.textHash &&
+    metadata.instructHash === input.instructHash &&
     metadata.responseFormat === input.responseFormat
   );
 }
@@ -521,6 +536,9 @@ export function createSpeechCache(options: {
       speed: normalized.speed,
       textHash: normalized.textHash,
       responseFormat: normalized.responseFormat,
+      ...(normalized.instructHash === undefined
+        ? {}
+        : { instructHash: normalized.instructHash }),
     };
     const metadata: SpeechCacheEntryMetadata = {
       schemaVersion: SPEECH_CACHE_SCHEMA_VERSION,

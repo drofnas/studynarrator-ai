@@ -11,6 +11,17 @@ const FAKE_SPEACHES_ALTERNATE_VOICE_ID = "af_sky";
 export const FAKE_SPEACHES_SECONDARY_MODEL_ID =
   "speaches-ai/Piper-en_US-lessac-medium";
 export const FAKE_SPEACHES_SECONDARY_VOICE_ID = "en_US-lessac-medium";
+/**
+ * A Qwen3-TTS CustomVoice model StudyNarrator knows the voices of. The MLX
+ * Audio dialect reports it as loaded.
+ */
+export const FAKE_MLX_AUDIO_MODEL_ID =
+  "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-bf16";
+/**
+ * The HTTP dialect the fake serves: Speaches (`/health`, `/v1/audio/models`,
+ * `/v1/audio/voices`) or MLX Audio (`GET /`, loaded models only, `instruct`).
+ */
+export type FakeSpeachesDialect = "speaches" | "mlxAudio";
 const FAKE_SPEACHES_SCENARIOS = [
   "healthy",
   "slow",
@@ -34,9 +45,11 @@ interface FakeSpeachesRequestLog {
   speed: number | null;
   inputLength: number;
   inputHash: string | null;
+  instruct: string | null;
 }
 
 interface FakeSpeachesState {
+  dialect: FakeSpeachesDialect;
   scenario: FakeSpeachesScenario;
   counters: Readonly<Record<string, number>>;
   requests: readonly FakeSpeachesRequestLog[];
@@ -118,8 +131,10 @@ export async function startFakeSpeachesServer(
     host?: string;
     port?: number;
     scenario?: FakeSpeachesScenario;
+    dialect?: FakeSpeachesDialect;
   } = {},
 ): Promise<FakeSpeachesServer> {
+  const dialect: FakeSpeachesDialect = options.dialect ?? "speaches";
   let scenario: FakeSpeachesScenario = options.scenario ?? "healthy";
   const counters: Record<string, number> = {};
   const requests: FakeSpeachesRequestLog[] = [];
@@ -130,7 +145,7 @@ export async function startFakeSpeachesServer(
   ): Promise<void> => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/__control/state" && request.method === "GET") {
-      sendJson(response, 200, { scenario, counters, requests });
+      sendJson(response, 200, { dialect, scenario, counters, requests });
       return;
     }
     if (url.pathname === "/__control/scenario" && request.method === "PUT") {
@@ -175,6 +190,7 @@ export async function startFakeSpeachesServer(
           speed: null,
           inputLength: 0,
           inputHash: null,
+          instruct: null,
         });
         return;
       }
@@ -186,6 +202,7 @@ export async function startFakeSpeachesServer(
         ? body.speed
         : null;
     const input = typeof body.input === "string" ? body.input : "";
+    const instruct = typeof body.instruct === "string" ? body.instruct : null;
     const log = (status: number): void => {
       requests.push({
         method: request.method ?? "UNKNOWN",
@@ -198,6 +215,7 @@ export async function startFakeSpeachesServer(
         inputHash: input
           ? createHash("sha256").update(input).digest("hex")
           : null,
+        instruct,
       });
     };
 
@@ -205,6 +223,22 @@ export async function startFakeSpeachesServer(
       log(0);
       request.once("close", () => undefined);
       return;
+    }
+    if (dialect === "mlxAudio") {
+      if (path === "/" && request.method === "GET") {
+        log(200);
+        sendJson(response, 200, { message: "MLX Audio fake" });
+        return;
+      }
+      if (
+        path === "/health" ||
+        path.startsWith("/v1/audio/models") ||
+        path.startsWith("/v1/audio/voices")
+      ) {
+        log(404);
+        sendJson(response, 404, { error: "not found" });
+        return;
+      }
     }
     if (path === "/health") {
       log(200);
@@ -222,10 +256,12 @@ export async function startFakeSpeachesServer(
         data:
           scenario === "missing-model"
             ? []
-            : [
-                { id: FAKE_SPEACHES_MODEL_ID },
-                { id: FAKE_SPEACHES_SECONDARY_MODEL_ID },
-              ],
+            : dialect === "mlxAudio"
+              ? [{ id: FAKE_MLX_AUDIO_MODEL_ID, object: "model" }]
+              : [
+                  { id: FAKE_SPEACHES_MODEL_ID },
+                  { id: FAKE_SPEACHES_SECONDARY_MODEL_ID },
+                ],
       });
       return;
     }
@@ -345,6 +381,7 @@ export async function startFakeSpeachesServer(
     baseUrl: `http://127.0.0.1:${address.port}`,
     port: address.port,
     getState: () => ({
+      dialect,
       scenario,
       counters: { ...counters },
       requests: [...requests],

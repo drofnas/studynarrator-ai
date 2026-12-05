@@ -47,6 +47,8 @@ export interface SpeakerRow {
   display_name: string;
   voice_id: string | null;
   voice_override: 0 | 1;
+  service_id: string | null;
+  delivery: string | null;
   speed: number;
   gain_db: number;
   role_description: string;
@@ -88,7 +90,10 @@ export interface LexiconRow {
 }
 
 export interface ConnectionRow {
-  backend_id: "speaches";
+  id: string;
+  short_name: string;
+  position: number;
+  backend_id: "speaches" | "mlxAudio";
   base_url: string | null;
   default_model_id: string | null;
   default_voice_id: string | null;
@@ -312,6 +317,9 @@ export function lexiconFromRow(row: LexiconRow): LexiconEntry {
 
 export function connectionFromRow(row: ConnectionRow): SpeechBackendConnection {
   return SpeechBackendConnectionSchema.parse({
+    serviceId: row.id,
+    shortName: row.short_name,
+    position: row.position,
     backendId: row.backend_id,
     baseUrl: row.base_url,
     configured:

@@ -8,6 +8,7 @@ import {
   SCRATCHPAD_CHANNELS,
   SCRIPT_GENERATION_CHANNELS,
   SPEECH_CACHE_CHANNELS,
+  SPEECH_SERVICE_CHANNELS,
   SYSTEM_DIAGNOSTICS_CHANNEL,
 } from "@studynarrator/shared-types";
 import { createPreloadBridge } from "./bridge.js";
@@ -21,6 +22,7 @@ import {
   registerScratchpadHandlers,
   registerScriptGenerationHandlers,
   registerSpeechCacheHandlers,
+  registerSpeechServiceHandlers,
 } from "./ipc.js";
 import { isApprovedExternalUrl, SECURE_WEB_PREFERENCES } from "./security.js";
 
@@ -155,6 +157,15 @@ const connection = {
   completeOnboarding: vi.fn(),
 };
 const voiceCatalog = { get: vi.fn(), replace: vi.fn() };
+const speechServices = {
+  list: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  remove: vi.fn(),
+  reorder: vi.fn(),
+  test: vi.fn(),
+  exportDiagnostics: vi.fn(),
+};
 const scratchpadResult = {
   schemaVersion: 1 as const,
   id: "00000000-0000-4000-8000-000000000099",
@@ -389,6 +400,9 @@ describe("Electron boundary", () => {
         return { disposition: "saved", fileName: "prompt.md" };
       if (channel === CONNECTION_CHANNELS.get)
         return {
+          serviceId: "speaches",
+          shortName: "speaches",
+          position: 0,
           backendId: "speaches",
           baseUrl: null,
           suppliedUrlForm: "unconfigured",
@@ -411,6 +425,7 @@ describe("Electron boundary", () => {
       "system",
       "persistence",
       "connection",
+      "speechServices",
       "voiceCatalog",
       "scratchpad",
       "projectPreview",
@@ -539,6 +554,7 @@ describe("Electron boundary", () => {
       connection as never,
       voiceCatalog as never,
     );
+    registerSpeechServiceHandlers(ipcMain, speechServices as never);
     registerScratchpadHandlers(ipcMain, scratchpad);
     registerProjectPreviewHandlers(ipcMain, projectPreview);
     registerSpeechCacheHandlers(ipcMain, speechCache);
@@ -632,6 +648,9 @@ describe("Electron boundary", () => {
       availableVoiceIds: ["voice"],
     };
     const storedConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches" as const,
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root" as const,
@@ -751,6 +770,15 @@ describe("Electron boundary", () => {
     connection.completeOnboarding.mockResolvedValue(setup);
     voiceCatalog.get.mockResolvedValue(catalog);
     voiceCatalog.replace.mockResolvedValue(catalog);
+    speechServices.list.mockResolvedValue([storedConnection]);
+    speechServices.create.mockResolvedValue(storedConnection);
+    speechServices.update.mockResolvedValue(storedConnection);
+    speechServices.remove.mockResolvedValue([storedConnection]);
+    speechServices.reorder.mockResolvedValue([storedConnection]);
+    speechServices.test.mockResolvedValue(summary);
+    speechServices.exportDiagnostics.mockResolvedValue(
+      (await connection.exportDiagnostics()) as unknown,
+    );
 
     const handlers = new Map<
       string,
@@ -776,6 +804,7 @@ describe("Electron boundary", () => {
       connection as never,
       voiceCatalog as never,
     );
+    registerSpeechServiceHandlers(ipcMain, speechServices as never);
     registerScratchpadHandlers(ipcMain, scratchpad);
     registerProjectPreviewHandlers(ipcMain, projectPreview);
     registerSpeechCacheHandlers(ipcMain, speechCache);
@@ -829,6 +858,19 @@ describe("Electron boundary", () => {
       },
       [CONNECTION_CHANNELS.voiceCatalogGet]: { modelId: "model" },
       [CONNECTION_CHANNELS.voiceCatalogReplace]: catalog,
+      [SPEECH_SERVICE_CHANNELS.create]: {
+        ...connectionInput,
+        kind: "mlxAudio",
+        shortName: "mlx",
+      },
+      [SPEECH_SERVICE_CHANNELS.update]: {
+        serviceId: "speaches",
+        service: { ...connectionInput, shortName: "speaches" },
+      },
+      [SPEECH_SERVICE_CHANNELS.remove]: { serviceId: "speaches" },
+      [SPEECH_SERVICE_CHANNELS.reorder]: { serviceIds: ["speaches"] },
+      [SPEECH_SERVICE_CHANNELS.test]: { serviceId: "speaches" },
+      [SPEECH_SERVICE_CHANNELS.exportDiagnostics]: { serviceId: "speaches" },
       [SCRATCHPAD_CHANNELS.preview]: {
         modelId: "model",
         voiceId: "voice",
@@ -950,6 +992,134 @@ describe("Electron boundary", () => {
         handlers.get(channel)?.(undefined, { malformed: true, apiKey: secret }),
       ).rejects.toThrow();
     }
+  });
+
+  it("forwards speech service operations and sanitizes their errors", async () => {
+    const handlers = new Map<
+      string,
+      (event?: unknown, input?: unknown) => Promise<unknown>
+    >();
+    registerSpeechServiceHandlers(
+      {
+        removeHandler: (channel: string) => handlers.delete(channel),
+        handle: (channel, handler) => handlers.set(channel, handler),
+      },
+      speechServices as never,
+    );
+    expect([...handlers.keys()]).toEqual(
+      Object.values(SPEECH_SERVICE_CHANNELS),
+    );
+    const secret = "test-secret-must-not-appear";
+    const leak = (code: string) =>
+      Object.assign(new Error(`http://${secret}.internal failed`), { code });
+
+    speechServices.remove.mockRejectedValueOnce(leak("PERSISTENCE_CONFLICT"));
+    await expect(
+      handlers.get(SPEECH_SERVICE_CHANNELS.remove)?.(undefined, {
+        serviceId: "speaches",
+      }),
+    ).rejects.toThrow("At least one speech service must remain.");
+    speechServices.update.mockRejectedValueOnce(leak("PERSISTENCE_CONFLICT"));
+    await expect(
+      handlers.get(SPEECH_SERVICE_CHANNELS.update)?.(undefined, {
+        serviceId: "speaches",
+        service: {
+          shortName: "mlx",
+          baseUrl: null,
+          defaultModelId: null,
+          defaultVoiceId: null,
+        },
+      }),
+    ).rejects.toThrow("Another speech service already uses this short name.");
+    speechServices.test.mockRejectedValueOnce(leak("PERSISTENCE_NOT_FOUND"));
+    await expect(
+      handlers.get(SPEECH_SERVICE_CHANNELS.test)?.(undefined, {
+        serviceId: "00000000-0000-4000-8000-0000000000ff",
+      }),
+    ).rejects.toThrow("The speech service does not exist.");
+    speechServices.exportDiagnostics.mockRejectedValueOnce(
+      leak("CONNECTION_CONFIGURATION"),
+    );
+    await expect(
+      handlers.get(SPEECH_SERVICE_CHANNELS.exportDiagnostics)?.(undefined, {
+        serviceId: "speaches",
+      }),
+    ).rejects.toThrow("Test this speech service before exporting diagnostics.");
+    speechServices.list.mockRejectedValueOnce(leak("UNEXPECTED"));
+    const unexpected = await handlers
+      .get(SPEECH_SERVICE_CHANNELS.list)?.()
+      .catch((error: unknown) => error);
+    expect(String(unexpected)).toContain(
+      "could not complete the speech service operation",
+    );
+    expect(String(unexpected)).not.toContain(secret);
+    await expect(
+      handlers.get(SPEECH_SERVICE_CHANNELS.create)?.(undefined, {
+        kind: "speaches",
+        shortName: "other",
+        baseUrl: null,
+        defaultModelId: null,
+        defaultVoiceId: null,
+        apiKey: secret,
+      }),
+    ).rejects.toThrow(
+      "The request does not match the speech service contract.",
+    );
+    await expect(
+      handlers.get(SPEECH_SERVICE_CHANNELS.remove)?.(undefined, {
+        serviceId: "../escape",
+      }),
+    ).rejects.toThrow(
+      "The request does not match the speech service contract.",
+    );
+  });
+
+  it("bridges speech service operations through their fixed channels", async () => {
+    const invoke = vi.fn(async () => [] as unknown);
+    const bridge = createPreloadBridge(invoke);
+    expect(Object.keys(bridge.speechServices)).toEqual([
+      "list",
+      "create",
+      "update",
+      "remove",
+      "reorder",
+      "test",
+      "exportDiagnostics",
+    ]);
+    await expect(bridge.speechServices.list()).rejects.toThrow();
+    expect(invoke).toHaveBeenCalledWith(SPEECH_SERVICE_CHANNELS.list);
+    await expect(bridge.speechServices.remove("speaches")).rejects.toThrow();
+    expect(invoke).toHaveBeenCalledWith(SPEECH_SERVICE_CHANNELS.remove, {
+      serviceId: "speaches",
+    });
+    await bridge.speechServices
+      .update("speaches", {
+        shortName: "speaches",
+        baseUrl: null,
+        defaultModelId: null,
+        defaultVoiceId: null,
+      })
+      .catch(() => undefined);
+    expect(invoke).toHaveBeenCalledWith(SPEECH_SERVICE_CHANNELS.update, {
+      serviceId: "speaches",
+      service: {
+        shortName: "speaches",
+        baseUrl: null,
+        defaultModelId: null,
+        defaultVoiceId: null,
+      },
+    });
+    await bridge.speechServices.test("speaches").catch(() => undefined);
+    expect(invoke).toHaveBeenCalledWith(SPEECH_SERVICE_CHANNELS.test, {
+      serviceId: "speaches",
+    });
+    await bridge.speechServices
+      .exportDiagnostics("speaches")
+      .catch(() => undefined);
+    expect(invoke).toHaveBeenCalledWith(
+      SPEECH_SERVICE_CHANNELS.exportDiagnostics,
+      { serviceId: "speaches" },
+    );
   });
 
   it("keeps the renderer sandboxed without Node integration", () => {

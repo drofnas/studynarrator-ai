@@ -14,6 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ScratchpadClient,
+  SpeechCatalogDiscoveryInput,
   VoiceCatalog,
 } from "@studynarrator/shared-types";
 import type { ReactNode } from "react";
@@ -22,6 +23,7 @@ import { ConnectionProvider } from "@/features/connections/ConnectionProvider.js
 import { VoicesSettingsPage } from "./VoicesSettingsPage.js";
 import {
   connectionClient,
+  savedConnection,
   scratchpadClient,
   scratchpadResult,
 } from "./settingsTestFixtures.js";
@@ -88,6 +90,95 @@ function renderPage(children: ReactNode) {
 }
 
 describe("Voices settings", () => {
+  it("browses and favorites the voices of another speech service's model", async () => {
+    const mlx = {
+      ...savedConnection,
+      serviceId: "mlx-1",
+      shortName: "mlx",
+      position: 1,
+      backendId: "mlxAudio" as const,
+      baseUrl: "http://127.0.0.1:9000",
+      defaultModelId: "qwen-model",
+      defaultVoiceId: "vivian",
+    };
+    const services = [savedConnection, mlx];
+    const replace = vi.fn(async (catalog: VoiceCatalog) => catalog);
+    const localVoiceCatalog = {
+      get: vi.fn(async (modelId: string) => ({
+        schemaVersion: 1 as const,
+        modelId,
+        entries: [],
+      })),
+      replace,
+    };
+    const connections = connectionClient({
+      discoverSpeechCatalog: vi.fn(
+        async (input: SpeechCatalogDiscoveryInput) =>
+          input.kind === "mlxAudio"
+            ? {
+                schemaVersion: 1 as const,
+                models: [
+                  {
+                    modelId: "qwen-model",
+                    voices: [
+                      {
+                        voiceId: "vivian",
+                        name: "Vivian",
+                        language: null,
+                        gender: null,
+                      },
+                    ],
+                  },
+                ],
+              }
+            : { schemaVersion: 1 as const, models: [] },
+      ),
+    });
+    renderPage(
+      <ConnectionProvider
+        connectionClient={connections}
+        speechServiceClient={{
+          list: vi.fn(async () => services),
+          create: vi.fn(),
+          update: vi.fn(),
+          remove: vi.fn(),
+          reorder: vi.fn(),
+          test: vi.fn(),
+          exportDiagnostics: vi.fn(),
+        }}
+        voiceCatalog={localVoiceCatalog}
+      >
+        <VoicesSettingsPage scratchpadClient={scratchpadClient} />
+      </ConnectionProvider>,
+    );
+
+    await userEvent.selectOptions(
+      await screen.findByLabelText("Speech service"),
+      "mlx-1",
+    );
+    expect(
+      await screen.findByRole("button", { name: "Add vivian to favorites" }),
+    ).toBeInTheDocument();
+    expect(localVoiceCatalog.get).toHaveBeenCalledWith("qwen-model");
+    expect(screen.getByRole("button", { name: "Test vivian" })).toBeDisabled();
+    expect(
+      screen.getByText(/Voice tests use the first speech service/u),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add vivian to favorites" }),
+    );
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelId: "qwen-model",
+          entries: [
+            expect.objectContaining({ voiceId: "vivian", favorite: true }),
+          ],
+        }),
+      ),
+    );
+  });
+
   it("keeps Stop usable after clearing its script without requesting a replacement preview", async () => {
     const localVoiceCatalog = {
       get: vi.fn(async (modelId: string) => ({

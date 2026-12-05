@@ -5,7 +5,12 @@ import {
   PARAGRAPH_PACING_VERSION,
   SCRIPT_GRAMMAR_VERSION,
   SourceRangeSchema,
+  SpeakerDeliverySchema,
 } from "./contracts.js";
+import {
+  SpeechServiceIdSchema,
+  SpeechServiceKindSchema,
+} from "./connections.js";
 import {
   GlobalLexiconEntryCollectionSchema,
   IgnoredDiagnosticCollectionSchema,
@@ -47,12 +52,28 @@ export const ProjectSnapshotSchema = z
     ...SnapshotBaseShape,
     project: ProjectDetailSchema,
     timing: SystemTimingConfigurationSchema,
+    // The first service, as before ADR 0003.
     connection: z
       .object({
         modelId: z.string().min(1),
         serverIdentityHash: HashSchema,
       })
       .strict(),
+    // Every service the render uses. Absent in snapshots captured before
+    // schema v16, which used only `connection`.
+    services: z
+      .array(
+        z
+          .object({
+            serviceId: SpeechServiceIdSchema,
+            kind: SpeechServiceKindSchema,
+            modelId: z.string().min(1),
+            serverIdentityHash: HashSchema,
+          })
+          .strict(),
+      )
+      .max(50)
+      .optional(),
   })
   .strict();
 
@@ -83,7 +104,11 @@ const RenderSpeechEntrySchema = RenderEntryBaseSchema.extend({
   type: z.literal("speech"),
   nodeOrdinal: z.number().int().positive(),
   speakerId: z.string().min(1),
+  // Absent in plans built before ADR 0003, which used the first service.
+  serviceId: SpeechServiceIdSchema.optional(),
   voiceId: z.string().min(1),
+  // The delivery actually sent; absent when none was sent.
+  delivery: SpeakerDeliverySchema.optional(),
   speed: z.number().positive().max(4),
   gainDb: z.number().min(-60).max(24),
   originalText: z.string().min(1),

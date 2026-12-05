@@ -676,8 +676,13 @@ describe("speaker voice hints", () => {
     const tokens = [
       "[speaker_alice|]",
       "[speaker_alice|bad voice]",
-      "[speaker_alice|a|b]",
+      "[speaker_alice|a|b|c]",
       "[speaker_alice|-leading]",
+      "[speaker_alice|mlx:]",
+      "[speaker_alice|:ryan]",
+      "[speaker_alice|m x:ryan]",
+      "[speaker_alice|mlx:ry:an]",
+      `[speaker_alice|${"s".repeat(33)}:ryan]`,
       "[speaker_alice|voice/path]",
       `[speaker_alice|${"v".repeat(501)}]`,
     ];
@@ -744,5 +749,138 @@ describe("speaker voice hints", () => {
     );
     expect(containsSpeakerDirective("[speaker_bad name]")).toBe(false);
     expect(containsSpeakerDirective("plain text")).toBe(false);
+  });
+});
+
+describe("speaker service hints and delivery", () => {
+  const speechDeliveries = (source: string) =>
+    parseScript({ source }).nodes.flatMap((node) =>
+      node.type === "speech"
+        ? [[node.speakerId, node.readableText, node.delivery]]
+        : [],
+    );
+
+  it("records a service-qualified voice hint", () => {
+    const result = parseScript({
+      source: [
+        "[speaker_narrator|af_heart] Alice approached the door.",
+        "[speaker_alice|mlx:vivian] Is anybody in there?",
+        "[speaker_guard|mlx_2:aiden] Who dares?",
+      ].join("\n"),
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(
+      result.discoveries.speakers.map(({ id, voiceHint, serviceHint }) => ({
+        id,
+        voiceHint,
+        serviceHint,
+      })),
+    ).toEqual([
+      { id: "narrator", voiceHint: "af_heart", serviceHint: undefined },
+      { id: "alice", voiceHint: "vivian", serviceHint: "mlx" },
+      { id: "guard", voiceHint: "aiden", serviceHint: "mlx_2" },
+    ]);
+    expect("serviceHint" in result.discoveries.speakers[0]!).toBe(false);
+    expect(ParseScriptResultSchema.parse(result)).toEqual(result);
+  });
+
+  it("applies a delivery until the speaker's next directive", () => {
+    expect(
+      speechDeliveries(
+        [
+          "Opening line.",
+          "[speaker_alice|mlx:vivian|nervous, whispering] Is anybody there?",
+          "Still nervous.",
+          "[speaker_guard|aiden|  angry, authoritative  ] Who dares?",
+          "[speaker_alice||terrified, trembling] I'm sorry!",
+          "[speaker_alice] Calm again.",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      ["narrator", "Opening line.", undefined],
+      ["alice", "Is anybody there?", "nervous, whispering"],
+      ["alice", "Still nervous.", "nervous, whispering"],
+      ["guard", "Who dares?", "angry, authoritative"],
+      ["alice", "I'm sorry!", "terrified, trembling"],
+      ["alice", "Calm again.", undefined],
+    ]);
+  });
+
+  it("keeps the first voice when a later tag only changes delivery", () => {
+    const result = parseScript({
+      source:
+        "[speaker_alice|mlx:vivian|calm] One. [speaker_alice||scared] Two. [speaker_alice|mlx:vivian|happy] Three.",
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toEqual([]);
+    expect(result.discoveries.speakers).toEqual([
+      expect.objectContaining({
+        id: "alice",
+        voiceHint: "vivian",
+        serviceHint: "mlx",
+      }),
+    ]);
+    expect(
+      result.nodes.flatMap((node) =>
+        node.type === "speech" ? [node.delivery] : [],
+      ),
+    ).toEqual(["calm", "scared", "happy"]);
+    expect(ParseScriptResultSchema.parse(result)).toEqual(result);
+  });
+
+  it("warns when a later tag names a different service for the same voice", () => {
+    const result = parseScript({
+      source: "[speaker_alice|mlx:ryan] One. [speaker_alice|ryan] Two.",
+    });
+
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        code: "CONFLICTING_SPEAKER_VOICE_HINT",
+        message:
+          "Speaker alice already uses voice hint mlx:ryan; ryan is ignored.",
+        ignorePattern: "[speaker_alice|ryan]",
+      }),
+    ]);
+  });
+
+  it("blocks malformed deliveries and keeps them as literal speech", () => {
+    const cases: Array<[string, number]> = [
+      ["[speaker_alice|ryan|]", 21],
+      ["[speaker_alice||]", 17],
+      ["[speaker_alice|ryan|   ]", 21],
+      ["[speaker_alice|ryan|a{b}]", 21],
+      [`[speaker_alice||${"d".repeat(501)}]`, 17],
+    ];
+    for (const [token, column] of cases) {
+      const result = parseScript({ source: `${token} Literal.` });
+
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          code: "INVALID_SPEAKER_DELIVERY",
+          column,
+          ignorePattern: token,
+        }),
+      ]);
+      expect(result.nodes).toEqual([
+        expect.objectContaining({
+          type: "speech",
+          speakerId: SYSTEM_DEFAULT_SPEAKER_ID,
+          readableText: `${token} Literal.`,
+        }),
+      ]);
+      expect(result.nodes[0]).not.toHaveProperty("delivery");
+    }
+
+    const longest = parseScript({
+      source: `[speaker_alice||${"d".repeat(500)}] Fine.`,
+    });
+    expect(longest.errors).toEqual([]);
+  });
+
+  it("detects hinted directives with services and deliveries", () => {
+    expect(containsSpeakerDirective("[speaker_a|mlx:ryan|calm] Hi")).toBe(true);
+    expect(containsSpeakerDirective("[speaker_a||calm] Hi")).toBe(true);
   });
 });

@@ -8,6 +8,7 @@ import {
   registerProjectPreviewHandlers,
   registerRenderHandlers,
   registerScratchpadHandlers,
+  registerSpeechServiceHandlers,
   registerScriptGenerationHandlers,
   registerSpeechCacheHandlers,
 } from "./ipc.js";
@@ -74,6 +75,8 @@ void app.whenReady().then(async () => {
       runtime.connection,
       runtime.voiceCatalog,
     );
+  if (runtime.speechServices)
+    registerSpeechServiceHandlers(ipcMain, runtime.speechServices);
   if (runtime.scratchpad)
     registerScratchpadHandlers(ipcMain, runtime.scratchpad);
   if (runtime.projectPreview)

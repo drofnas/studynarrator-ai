@@ -8,6 +8,7 @@ import type {
   ScratchpadClient,
   ScriptGenerationClient,
   SpeechCacheClient,
+  SpeechServiceClient,
   SystemClient,
   VoiceCatalogClient,
 } from "@studynarrator/shared-types";
@@ -22,6 +23,7 @@ interface AppProps {
   client: SystemClient;
   persistence: PersistenceClient;
   connection: SpeechBackendConnectionClient;
+  speechServices?: SpeechServiceClient;
   voiceCatalog: VoiceCatalogClient;
   scratchpad: ScratchpadClient;
   projectPreview: ProjectPreviewClient;
@@ -36,6 +38,7 @@ export function App({
   client,
   persistence,
   connection,
+  speechServices,
   voiceCatalog,
   scratchpad,
   projectPreview,
@@ -50,6 +53,7 @@ export function App({
       <PersistenceGate persistence={persistence}>
         <ConnectionProvider
           connectionClient={connection}
+          speechServiceClient={speechServices}
           voiceCatalog={voiceCatalog}
         >
           <RenderActivityProvider

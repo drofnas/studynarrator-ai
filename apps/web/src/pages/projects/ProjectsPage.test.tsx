@@ -36,6 +36,7 @@ import type {
   RenderPlan,
   SpeechBackendConnection,
   SpeechCatalog,
+  SpeechCatalogDiscoveryInput,
   VoiceCatalog,
 } from "@studynarrator/shared-types";
 import type { ScriptAnalyzer } from "@/workers/parser/parserClient.js";
@@ -117,6 +118,9 @@ const globalCatalog: VoiceCatalog = {
 };
 
 const estimateConnection: SpeechBackendConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
   backendId: "speaches",
   baseUrl: "http://127.0.0.1:8000",
   suppliedUrlForm: "root",
@@ -489,13 +493,19 @@ function renderPage(
     connection?: SpeechBackendConnection | null;
     catalog?: VoiceCatalog;
     speechCatalog?: SpeechCatalog;
-    discovery?: () => Promise<SpeechCatalog>;
+    discovery?: (input: SpeechCatalogDiscoveryInput) => Promise<SpeechCatalog>;
+    /** Every speech service in order; enables service management. */
+    services?: SpeechBackendConnection[];
+    catalogs?: Record<string, VoiceCatalog>;
     previewClient?: ProjectPreviewClient;
     renderClient?: RenderClient;
     path?: string;
   } = {},
 ) {
   const connection = options.connection ?? {
+    serviceId: "speaches",
+    shortName: "speaches",
+    position: 0,
     backendId: "speaches" as const,
     baseUrl: null,
     suppliedUrlForm: "unconfigured" as const,
@@ -544,10 +554,22 @@ function renderPage(
   const voiceCatalog = {
     get: vi.fn(
       async (modelId: string) =>
+        options.catalogs?.[modelId] ??
         options.catalog ?? { schemaVersion: 1 as const, modelId, entries: [] },
     ),
     replace: vi.fn(),
   };
+  const speechServices = options.services
+    ? {
+        list: vi.fn(async () => options.services!),
+        create: vi.fn(),
+        update: vi.fn(),
+        remove: vi.fn(),
+        reorder: vi.fn(),
+        test: vi.fn(),
+        exportDiagnostics: vi.fn(),
+      }
+    : undefined;
   const previewClient =
     options.previewClient ??
     ({ preview: vi.fn() } as unknown as ProjectPreviewClient);
@@ -568,6 +590,7 @@ function renderPage(
       <QueryClientProvider client={queryClient}>
         <ConnectionProvider
           connectionClient={connections}
+          speechServiceClient={speechServices}
           voiceCatalog={voiceCatalog}
         >
           <RenderActivityProvider
@@ -1348,6 +1371,9 @@ describe("Projects workbench", () => {
       availableVoiceIds: ["af_heart"],
     };
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",
@@ -1466,6 +1492,9 @@ describe("Projects workbench", () => {
 
   it("filters voices by model from one session discovery and appends unknown supported voices", async () => {
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",
@@ -1605,6 +1634,9 @@ describe("Projects workbench", () => {
 
   it("preserves the saved voice on discovery failure and retries without a synthesis request", async () => {
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",
@@ -1852,6 +1884,167 @@ describe("Projects workbench", () => {
         }),
       ),
     );
+  });
+
+  it("resolves service-qualified script voices across services and saves service, voice, and delivery", async () => {
+    const speaches: SpeechBackendConnection = {
+      ...estimateConnection,
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
+      backendId: "speaches",
+      defaultModelId: GLOBAL_VOICE_CATALOG_MODEL_ID,
+      defaultVoiceId: "af_heart",
+    };
+    const mlx: SpeechBackendConnection = {
+      ...speaches,
+      serviceId: "mlx-1",
+      shortName: "mlx",
+      position: 1,
+      backendId: "mlxAudio",
+      baseUrl: "http://127.0.0.1:9000",
+      defaultModelId: "qwen-custom-voice",
+      defaultVoiceId: "ryan",
+    };
+    const kokoroVoices = globalCatalog.entries.map((entry) => ({
+      voiceId: entry.voiceId,
+      name: entry.voiceId,
+      language: entry.language,
+      gender: null,
+    }));
+    const { client, analyze, replace } = fixture({
+      ...project,
+      scriptSource:
+        "[speaker_alice|mlx:vivian|nervous] Hi.\n[speaker_bob|af_sky|calm] Yo.",
+      speakerMappings: [],
+    });
+    renderPage(client, analyze, {
+      connection: speaches,
+      services: [speaches, mlx],
+      catalog: globalCatalog,
+      catalogs: {
+        "qwen-custom-voice": {
+          schemaVersion: 1,
+          modelId: "qwen-custom-voice",
+          entries: [],
+        },
+      },
+      discovery: async (input) => ({
+        schemaVersion: 1,
+        models:
+          input.kind === "mlxAudio"
+            ? [
+                {
+                  modelId: "qwen-custom-voice",
+                  voices: ["vivian", "ryan"].map((voiceId) => ({
+                    voiceId,
+                    name: voiceId,
+                    language: null,
+                    gender: null,
+                  })),
+                },
+              ]
+            : [
+                {
+                  modelId: GLOBAL_VOICE_CATALOG_MODEL_ID,
+                  voices: kokoroVoices,
+                },
+              ],
+      }),
+    });
+    await openProjectTab("Settings");
+
+    const aliceService = await screen.findByLabelText(
+      "Service for speaker alice",
+    );
+    await waitFor(() => expect(aliceService).toHaveValue("mlx-1"));
+    expect(
+      within(aliceService).getByRole("option", {
+        name: "* mlx (MLX Audio) (script default)",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Voice for speaker alice")).toHaveValue(
+      "vivian",
+    );
+    expect(screen.getByLabelText("Service for speaker bob")).toHaveValue(
+      "speaches",
+    );
+    expect(screen.getByLabelText("Voice for speaker bob")).toHaveValue(
+      "af_sky",
+    );
+    expect(screen.getByText("Not supported by Speaches")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(replace).toHaveBeenLastCalledWith(
+        project.id,
+        expect.objectContaining({
+          speakerMappings: [
+            expect.objectContaining({
+              speakerId: "alice",
+              serviceId: "mlx-1",
+              voiceId: "vivian",
+              voiceOverride: false,
+            }),
+            expect.objectContaining({
+              speakerId: "bob",
+              voiceId: "af_sky",
+              voiceOverride: false,
+            }),
+          ],
+        }),
+      ),
+    );
+
+    const delivery = screen.getByLabelText("Delivery for speaker alice");
+    await userEvent.type(delivery, "bad | value");
+    await userEvent.tab();
+    expect(delivery).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText(
+        "Use up to 500 characters on one line, without | [ ] { }.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.clear(delivery);
+    await userEvent.type(delivery, "  whispering ");
+    await userEvent.tab();
+    expect(delivery).toHaveValue("whispering");
+    fireEvent.change(screen.getByLabelText("Service for speaker bob"), {
+      target: { value: "mlx-1" },
+    });
+    expect(screen.getByLabelText("Voice for speaker bob")).toHaveValue("ryan");
+    await waitFor(() =>
+      expect(replace).toHaveBeenLastCalledWith(
+        project.id,
+        expect.objectContaining({
+          speakerMappings: [
+            expect.objectContaining({
+              speakerId: "alice",
+              serviceId: "mlx-1",
+              delivery: "whispering",
+            }),
+            expect.objectContaining({
+              speakerId: "bob",
+              serviceId: "mlx-1",
+              voiceId: "ryan",
+              voiceOverride: true,
+            }),
+          ],
+        }),
+      ),
+    );
+
+    fireEvent.change(screen.getByLabelText("Service for speaker bob"), {
+      target: { value: "speaches" },
+    });
+    expect(screen.getByLabelText("Voice for speaker bob")).toHaveValue(
+      "af_sky",
+    );
+    await openProjectTab("Details");
+    expect(
+      await screen.findByText("SCRIPT_DELIVERY_UNSUPPORTED"),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("SCRIPT_VOICE_UNAVAILABLE"),
+    ).not.toBeInTheDocument();
   });
 
   it("resets every speaker to its script voice or af_heart and clears overrides", async () => {
@@ -2341,6 +2534,9 @@ describe("Projects workbench", () => {
     const { source } = installAudioContext();
     const { client, analyze, replace } = fixture(project);
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",

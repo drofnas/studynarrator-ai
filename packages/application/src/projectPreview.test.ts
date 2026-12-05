@@ -1,15 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CachedSpeechResult } from "@studynarrator/rendering";
+import type { SpeechBackendConnection } from "@studynarrator/shared-types";
 import {
   createProjectPreviewService,
   type ProjectPreviewRepository,
 } from "./projectPreview.js";
-import { createSpeechCacheService } from "./cachedSpeech.js";
+import {
+  createSpeechCacheService,
+  type CachedSpeechSynthesis,
+} from "./cachedSpeech.js";
 import { APPLICATION_SERVICE_MANIFEST } from "./serviceManifest.js";
 
 const timestamp = "2026-08-13T12:00:00.000Z";
 const projectId = "00000000-0000-4000-8000-000000000001";
-const connection = {
+const connection: SpeechBackendConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
+  backendId: "speaches",
   baseUrl: "http://127.0.0.1:8000",
   suppliedUrlForm: "root" as const,
   configured: true,
@@ -23,6 +31,16 @@ const connection = {
   lastTestSummary: null,
   createdAt: timestamp,
   updatedAt: timestamp,
+};
+const mlxService: SpeechBackendConnection = {
+  ...connection,
+  serviceId: "mlx-service",
+  shortName: "mlx",
+  position: 1,
+  backendId: "mlxAudio",
+  baseUrl: "http://127.0.0.1:9000",
+  defaultModelId: "qwen3-tts",
+  defaultVoiceId: "vivian",
 };
 const project = {
   contractVersion: 1 as const,
@@ -63,11 +81,20 @@ const project = {
   updatedAt: timestamp,
 };
 
-function repository(): ProjectPreviewRepository {
+function repository(
+  services: SpeechBackendConnection[] = [connection, mlxService],
+): ProjectPreviewRepository {
   return {
     getProject: vi.fn(() => project),
     listGlobalLexicon: vi.fn(() => []),
-    getSpeechBackendConnection: vi.fn(() => connection),
+    listSpeechServices: vi.fn(() => services),
+    getSpeechService: vi.fn((serviceId: string) => {
+      const service = services.find(
+        (candidate) => candidate.serviceId === serviceId,
+      );
+      if (!service) throw new Error("The speech service was not found.");
+      return service;
+    }),
     getVoiceCatalogOverrides: vi.fn(() => ({
       schemaVersion: 1,
       modelId: "model",
@@ -276,6 +303,101 @@ describe("project preview service", () => {
       await expect(
         service.preview(projectId, { mode: "pronunciation", text }),
       ).rejects.toMatchObject({ code: "PROJECT_PREVIEW_INVALID_SEGMENT" });
+    expect(speech.synthesize).not.toHaveBeenCalled();
+  });
+  it("previews a segment on the speaker's service with the delivery it supports", async () => {
+    // Arrange
+    const store = repository();
+    vi.mocked(store.getProject).mockReturnValue({
+      ...project,
+      scriptSource: "[speaker_teacher||whispering] SQL indexes.",
+      speakerMappings: [
+        {
+          ...project.speakerMappings[0]!,
+          voiceId: "vivian",
+          serviceId: "mlx-service",
+          delivery: "calm",
+        },
+      ],
+    });
+    const speech = { synthesize: vi.fn(async () => cached()) };
+    const service = createProjectPreviewService({ repository: store, speech });
+
+    // Act
+    const result = await service.preview(projectId, {
+      mode: "segment",
+      nodeOrdinal: 1,
+    });
+
+    // Assert
+    expect(speech.synthesize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        serviceId: "mlx-service",
+        modelId: "qwen3-tts",
+        voiceId: "vivian",
+        delivery: "whispering",
+      }),
+    );
+    expect(result).toMatchObject({ modelId: "qwen3-tts", voiceId: "vivian" });
+    expect(store.getVoiceCatalogOverrides).toHaveBeenCalledWith("qwen3-tts");
+  });
+
+  it("previews an unmapped speaker on the first service without a Speaches delivery", async () => {
+    // Arrange
+    const store = repository();
+    vi.mocked(store.getProject).mockReturnValue({
+      ...project,
+      scriptSource: "[speaker_teacher||whispering] SQL indexes.",
+    });
+    const speech = {
+      synthesize: vi.fn<CachedSpeechSynthesis["synthesize"]>(async () =>
+        cached(),
+      ),
+    };
+    const service = createProjectPreviewService({ repository: store, speech });
+
+    // Act
+    await service.preview(projectId, { mode: "segment", nodeOrdinal: 1 });
+
+    // Assert
+    expect(speech.synthesize).toHaveBeenCalledWith(
+      expect.objectContaining({ serviceId: "speaches", modelId: "model" }),
+    );
+    expect(speech.synthesize.mock.calls[0]?.[0]).not.toHaveProperty("delivery");
+  });
+
+  it("names an unconfigured speaker service without leaking its address", async () => {
+    // Arrange
+    const sentinel = "sentinel-preview-secret-55d1";
+    const store = repository([
+      connection,
+      {
+        ...mlxService,
+        baseUrl: `http://${sentinel}.invalid:9000`,
+        defaultModelId: null,
+      },
+    ]);
+    vi.mocked(store.getProject).mockReturnValue({
+      ...project,
+      speakerMappings: [
+        { ...project.speakerMappings[0]!, serviceId: "mlx-service" },
+      ],
+    });
+    const speech = { synthesize: vi.fn() };
+    const service = createProjectPreviewService({ repository: store, speech });
+
+    // Act
+    const failure = (await service
+      .preview(projectId, { mode: "segment", nodeOrdinal: 1 })
+      .catch((error: unknown) => error)) as Error;
+
+    // Assert
+    expect(failure).toMatchObject({
+      code: "PROJECT_PREVIEW_CONFIGURATION",
+      message: "Choose a speech model for the speech service mlx.",
+    });
+    expect(JSON.stringify(failure)).not.toContain(sentinel);
+    expect(failure.message).not.toContain(sentinel);
     expect(speech.synthesize).not.toHaveBeenCalled();
   });
 });

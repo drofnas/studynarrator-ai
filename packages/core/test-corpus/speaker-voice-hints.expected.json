@@ -252,7 +252,7 @@
         "column": 15,
         "offendingText": "[speaker_dave|] An empty hint stays literal.",
         "ignorePattern": "[speaker_dave|]",
-        "suggestion": "Use [speaker_name|voice_id] with a voice ID containing only letters, numbers, dots, underscores, or hyphens, or remove the |voice part."
+        "suggestion": "Use [speaker_name|voice_id] or [speaker_name|service:voice_id], with names containing only letters, numbers, dots, underscores, or hyphens, or remove the |voice part."
       }
     ],
     "warnings": [

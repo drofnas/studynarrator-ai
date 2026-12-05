@@ -1,5 +1,6 @@
 export {
   CIR_SCHEMA_VERSION,
+  DeliverySchema,
   DEFAULT_PARAGRAPH_PAUSE_DURATION_MS,
   DEFAULT_PARAGRAPH_PAUSE_ID,
   SUPPORTED_PAUSE_IDS,
@@ -80,6 +81,7 @@ export {
   buildExternalLlmPrompt,
   buildSkillPackageFiles,
   type ScriptGenerationContext,
+  type ScriptGenerationService,
   type ScriptGenerationVoice,
   type ScriptPromptKind,
 } from "./scriptGeneration.js";

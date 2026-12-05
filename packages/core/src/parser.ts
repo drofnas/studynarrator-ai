@@ -3,6 +3,8 @@ import {
   ParseScriptInputSchema,
   ParseScriptResultSchema,
   SCRIPT_GRAMMAR_VERSION,
+  DeliverySchema,
+  SERVICE_HINT_MAX_LENGTH,
   SYSTEM_DEFAULT_SPEAKER_ID,
   VOICE_HINT_MAX_LENGTH,
   type CirNode,
@@ -15,6 +17,7 @@ import {
 
 const SPEAKER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 const VOICE_HINT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+const SERVICE_HINT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/u;
 const UNESCAPED_SPEAKER_DIRECTIVE =
   /(^|[^\\])\[speaker_[A-Za-z0-9][A-Za-z0-9_-]*(?:\|[^\]\r\n]*)?\]/u;
 const PAUSE_ID = /^pause_[A-Za-z0-9_-]*$/u;
@@ -29,6 +32,70 @@ interface MutableNamedDiscovery {
 
 interface MutableSpeakerDiscovery extends MutableNamedDiscovery {
   voiceHint?: string;
+  serviceHint?: string;
+}
+
+/** The parsed `|...` part of a speaker directive. */
+interface SpeakerHint {
+  voiceHint?: string;
+  serviceHint?: string;
+  delivery?: string;
+}
+
+type SpeakerHintParse =
+  | { ok: true; hint: SpeakerHint }
+  | {
+      ok: false;
+      code: "INVALID_SPEAKER_VOICE_HINT" | "INVALID_SPEAKER_DELIVERY";
+      /** Offset of the invalid part within the hint text. */
+      offset: number;
+    };
+
+/**
+ * Parses `[service:]voice`, `[service:]voice|delivery`, or `|delivery`.
+ * An empty voice is allowed only when a delivery follows it.
+ */
+function parseSpeakerHint(hintText: string): SpeakerHintParse {
+  const parts = hintText.split("|");
+  if (parts.length > 2)
+    return { ok: false, code: "INVALID_SPEAKER_VOICE_HINT", offset: 0 };
+  const [voiceSpec = "", deliveryText] = parts;
+  const hint: SpeakerHint = {};
+  if (voiceSpec.length > 0 || deliveryText === undefined) {
+    const colon = voiceSpec.indexOf(":");
+    const serviceHint = colon === -1 ? undefined : voiceSpec.slice(0, colon);
+    const voiceHint = colon === -1 ? voiceSpec : voiceSpec.slice(colon + 1);
+    if (
+      (serviceHint !== undefined &&
+        (!SERVICE_HINT.test(serviceHint) ||
+          serviceHint.length > SERVICE_HINT_MAX_LENGTH)) ||
+      !VOICE_HINT.test(voiceHint) ||
+      voiceHint.length > VOICE_HINT_MAX_LENGTH
+    )
+      return { ok: false, code: "INVALID_SPEAKER_VOICE_HINT", offset: 0 };
+    hint.voiceHint = voiceHint;
+    if (serviceHint !== undefined) hint.serviceHint = serviceHint;
+  }
+  if (deliveryText !== undefined) {
+    const delivery = deliveryText.trim();
+    if (!DeliverySchema.safeParse(delivery).success)
+      return {
+        ok: false,
+        code: "INVALID_SPEAKER_DELIVERY",
+        offset: voiceSpec.length + 1,
+      };
+    hint.delivery = delivery;
+  }
+  return { ok: true, hint };
+}
+
+function formatVoiceHint(hint: {
+  voiceHint?: string;
+  serviceHint?: string;
+}): string {
+  return hint.serviceHint === undefined
+    ? (hint.voiceHint ?? "")
+    : `${hint.serviceHint}:${hint.voiceHint ?? ""}`;
 }
 
 /**
@@ -249,6 +316,9 @@ export function parseScript(input: ParseScriptInput): ParseScriptResult {
   const pronunciationDiscoveries: ParseScriptResult["discoveries"]["pronunciations"] =
     [];
   let activeSpeaker = effectiveDefaultSpeakerId;
+  // Delivery from the directive that made the active speaker current. A
+  // directive without one clears it, so a mood never leaks across tags.
+  let activeDelivery: string | undefined;
   let blankStart: number | undefined;
 
   function nextOrdinal(): number {
@@ -275,24 +345,31 @@ export function parseScript(input: ParseScriptInput): ParseScriptResult {
     id: string,
     occurrenceRange: SourceRange,
     lineText: string,
-    voiceHint?: string,
+    hint: SpeakerHint = {},
     directiveText?: string,
   ): void {
+    const { voiceHint, serviceHint } = hint;
     const existing = speakerMap.get(id);
     if (existing) {
       existing.occurrences.push({ range: occurrenceRange });
       if (voiceHint === undefined) return;
       if (existing.voiceHint === undefined) {
         existing.voiceHint = voiceHint;
-      } else if (existing.voiceHint !== voiceHint) {
+        if (serviceHint !== undefined) existing.serviceHint = serviceHint;
+      } else if (
+        existing.voiceHint !== voiceHint ||
+        existing.serviceHint !== serviceHint
+      ) {
+        const kept = formatVoiceHint(existing);
+        const ignored = formatVoiceHint(hint);
         recordWarning(
           diagnostic(
             "CONFLICTING_SPEAKER_VOICE_HINT",
-            `Speaker ${id} already uses voice hint ${existing.voiceHint}; ${voiceHint} is ignored.`,
+            `Speaker ${id} already uses voice hint ${kept}; ${ignored} is ignored.`,
             occurrenceRange.start.line,
             occurrenceRange.start.column,
             lineText,
-            `Use one voice hint for speaker ${id}, or remove the |${voiceHint} part. The first hint in the script wins.`,
+            `Use one voice hint for speaker ${id}, or remove the |${ignored} part. The first hint in the script wins.`,
             directiveText,
           ),
         );
@@ -319,6 +396,7 @@ export function parseScript(input: ParseScriptInput): ParseScriptResult {
       id,
       occurrences: [{ range: occurrenceRange }],
       ...(voiceHint === undefined ? {} : { voiceHint }),
+      ...(serviceHint === undefined ? {} : { serviceHint }),
     });
   }
 
@@ -371,6 +449,7 @@ export function parseScript(input: ParseScriptInput): ParseScriptResult {
       rawText,
       readableText: speech.readableText,
       annotations: speech.annotations,
+      ...(activeDelivery === undefined ? {} : { delivery: activeDelivery }),
     });
     if (
       activeSpeaker === effectiveDefaultSpeakerId &&
@@ -404,7 +483,7 @@ export function parseScript(input: ParseScriptInput): ParseScriptResult {
         speakerToken === undefined || hintSeparator === -1
           ? speakerToken
           : speakerToken.slice(0, hintSeparator);
-      const voiceHint =
+      const hintText =
         speakerToken === undefined || hintSeparator === -1
           ? undefined
           : speakerToken.slice(hintSeparator + 1);
@@ -429,19 +508,29 @@ export function parseScript(input: ParseScriptInput): ParseScriptResult {
         );
         continue;
       }
-      if (
-        voiceHint !== undefined &&
-        (!VOICE_HINT.test(voiceHint) ||
-          voiceHint.length > VOICE_HINT_MAX_LENGTH)
-      ) {
+      const parsedHint: SpeakerHintParse =
+        hintText === undefined
+          ? { ok: true, hint: {} }
+          : parseSpeakerHint(hintText);
+      if (!parsedHint.ok) {
+        const invalidVoice = parsedHint.code === "INVALID_SPEAKER_VOICE_HINT";
         recordError(
           diagnostic(
-            "INVALID_SPEAKER_VOICE_HINT",
-            "Speaker directive has an empty or invalid voice hint.",
+            parsedHint.code,
+            invalidVoice
+              ? "Speaker directive has an empty or invalid voice hint."
+              : "Speaker directive has an empty or invalid delivery.",
             lineNumber,
-            startColumn + matchIndex + "[speaker_".length + hintSeparator + 1,
+            startColumn +
+              matchIndex +
+              "[speaker_".length +
+              hintSeparator +
+              1 +
+              parsedHint.offset,
             lineText,
-            "Use [speaker_name|voice_id] with a voice ID containing only letters, numbers, dots, underscores, or hyphens, or remove the |voice part.",
+            invalidVoice
+              ? "Use [speaker_name|voice_id] or [speaker_name|service:voice_id], with names containing only letters, numbers, dots, underscores, or hyphens, or remove the |voice part."
+              : "Use [speaker_name|voice_id|delivery] or [speaker_name||delivery] with a delivery of at most 500 characters and no | [ ] { } characters.",
             match[0],
           ),
         );
@@ -475,7 +564,14 @@ export function parseScript(input: ParseScriptInput): ParseScriptResult {
         recordNamed(pauseMap, token, directiveRange);
       } else if (speakerId !== undefined) {
         activeSpeaker = speakerId;
-        recordSpeaker(speakerId, directiveRange, lineText, voiceHint, match[0]);
+        activeDelivery = parsedHint.hint.delivery;
+        recordSpeaker(
+          speakerId,
+          directiveRange,
+          lineText,
+          parsedHint.hint,
+          match[0],
+        );
       }
 
       cursor = matchIndex + match[0].length;

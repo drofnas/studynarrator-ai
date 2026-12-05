@@ -146,7 +146,29 @@ Use the URL that the StudyNarrator AI backend can reach. Your browser may use a 
 
 StudyNarrator AI accepts a Speaches root URL or a URL ending in `/v1`; it normalizes the address before making API calls. Cross-origin browser access to Speaches is not required because the Node or Electron backend makes the requests.
 
-The connection is a singleton owned by the application installation. Projects do not contain a connection ID, and neither runtime reads connection profiles or credentials from environment variables. StudyNarrator AI does not have an API-key field, credential vault, or operating-system credential-store integration; authenticated Speaches servers are rejected by the connection test.
+Speech services belong to the application installation. A project stores only which service each speaker uses; neither runtime reads connection profiles or credentials from environment variables. StudyNarrator AI does not have an API-key field, credential vault, or operating-system credential-store integration; authenticated Speaches servers are rejected by the connection test.
+
+## Add more speech services
+
+Onboarding creates the first speech service, a Speaches server with the short name `speaches`. You can add more, for example an [MLX Audio](https://github.com/Blaizzy/mlx-audio) server on an Apple silicon Mac, which can follow a delivery such as "nervous, whispering":
+
+1. Open **Settings › General** and choose **Add speech service**.
+2. Pick the **Kind** (Speaches or MLX Audio) and a **Short name**: lowercase letters, digits, `-` or `_`, starting with a letter or digit, at most 32 characters, unique among your services. Scripts use the short name to address the service.
+3. Enter the **Address** the StudyNarrator AI backend can reach (for an MLX Audio server on the Docker host, `http://host.docker.internal:8000` or the port it listens on), choose **Refresh catalog**, review the **Model** and **Default Voice**, then choose **Add and Test**.
+
+Each service has its own **Edit**, **Remove**, and **Move up/down** buttons and its own connection test and redacted diagnostics. The last remaining service cannot be removed. **Settings › Voices** shows a **Speech service** selector when more than one service exists, so each model's voice catalog is managed separately.
+
+The order matters. The first service is the default for new speakers and for speakers saved before services existed, and a script voice written without a service name, such as `[speaker_alice|vivian]`, uses the first service in order that offers that voice. When several services offer it, Project Settings warns with `SCRIPT_VOICE_AMBIGUOUS`; write the short name to choose explicitly.
+
+### Script voices and deliveries
+
+```text
+[speaker_alice|mlx:vivian] Uses the voice vivian on the service named mlx.
+[speaker_alice|mlx:vivian|nervous, whispering] Also asks for a delivery.
+[speaker_alice||calm, warm] Keeps Alice's voice and changes only the delivery.
+```
+
+A delivery applies to the speech that follows until the next speaker directive. In **Project Settings** each speaker row shows a **Service** and **Voice** (when there is more than one service) and, when any service supports deliveries, an optional default **Delivery** used when the script gives none. Services that cannot perform deliveries (Speaches) ignore them, and Project Settings warns with `SCRIPT_DELIVERY_UNSUPPORTED`. A script voice that names an unknown service or a voice the service does not offer produces `SCRIPT_VOICE_UNAVAILABLE`, and the speaker keeps the first service's default voice. A voice chosen by hand in Project Settings overrides the script until **Reset Defaults**. The Prompt Kit lists your configured services and teaches this syntax to external language models. See [ADR 0003](docs/adr/0003-multiple-speech-services.md) and the [script grammar](docs/script-grammar-v1.md).
 
 ## Development and automated verification
 

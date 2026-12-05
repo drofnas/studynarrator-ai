@@ -45,19 +45,25 @@ import type { ScriptAnalyzer } from "@/workers/parser/parserClient.js";
 import type { ScriptAnalysisResult } from "@/workers/parser/parserWorkerProtocol.js";
 import {
   authoringLexicon,
-  defaultSpeakerVoice,
   draftFromProject,
   GLOBAL_VOICE_CATALOG_DEFAULT_VOICE_ID,
   GLOBAL_VOICE_CATALOG_MODEL_ID,
   materializeLexicon,
   paragraphPauseForAnalysis,
-  resolveEffectiveSpeakerVoiceId,
-  scriptVoiceStatus,
   supportedProjectVoices,
   stripSingleSurroundingCodeFence,
   type ProjectDraft,
 } from "@/features/projects/projectAuthoring.js";
 import { useSortedSpeakers } from "@/features/projects/speakerSort.js";
+import {
+  useAdditionalServiceVoiceOptions,
+  type ServiceVoiceOptions,
+} from "@/features/projects/serviceVoiceOptions.js";
+import {
+  defaultSpeakerVoice,
+  resolveEffectiveSpeakerVoice,
+  speakerVoiceIssues,
+} from "@/features/projects/voiceResolution.js";
 import { queryKeys } from "@/app/queryKeys.js";
 import { useConnections } from "@/features/connections/ConnectionProvider.js";
 import { presentVoices } from "@/features/connections/voicePresentation.js";
@@ -570,6 +576,47 @@ export function useProjectsPageController({
     );
   }, [enabledVoices, speechModel]);
 
+  const additionalServices = useMemo(
+    () => connections.services.slice(1),
+    [connections.services],
+  );
+  const additionalServiceOptions =
+    useAdditionalServiceVoiceOptions(additionalServices);
+  // The first service keeps the shared catalog state; when it is not yet
+  // configured, the global voice catalog stands in for it.
+  const serviceOptions = useMemo<ServiceVoiceOptions[]>(
+    () => [
+      {
+        serviceId: selectedConnection?.serviceId ?? null,
+        shortName: selectedConnection?.shortName ?? "speaches",
+        kind: selectedConnection?.backendId ?? "speaches",
+        defaultVoiceId: voiceDefaultId,
+        voices: enabledVoices,
+        presented: presentedEnabledVoices,
+        state:
+          voiceSelectionState === "idle" || voiceSelectionState === "loading"
+            ? "loading"
+            : voiceSelectionState === "failed"
+              ? "failed"
+              : "ready",
+      },
+      ...additionalServiceOptions,
+    ],
+    [
+      additionalServiceOptions,
+      enabledVoices,
+      presentedEnabledVoices,
+      selectedConnection?.backendId,
+      selectedConnection?.serviceId,
+      selectedConnection?.shortName,
+      voiceDefaultId,
+      voiceSelectionState,
+    ],
+  );
+  const servicesSettled =
+    voiceSelectionState === "ready" &&
+    additionalServiceOptions.every(({ state }) => state !== "loading");
+
   const clearAutosave = useCallback(() => {
     if (autosaveTimerRef.current === undefined) return;
     window.clearTimeout(autosaveTimerRef.current);
@@ -707,7 +754,13 @@ export function useProjectsPageController({
       patch: Partial<
         Pick<
           AuthoringSpeakerRow,
-          "displayName" | "voiceId" | "voiceOverride" | "speed" | "gainDb"
+          | "displayName"
+          | "voiceId"
+          | "voiceOverride"
+          | "serviceId"
+          | "delivery"
+          | "speed"
+          | "gainDb"
         >
       >,
     ) => {
@@ -729,20 +782,34 @@ export function useProjectsPageController({
 
   const resetSpeakerVoices = useCallback(() => {
     if (enabledVoices.length === 0) return;
-    const voiceHints = new Map(
-      configuration.speakers.map(({ speakerId, voiceHint }) => [
-        speakerId,
-        voiceHint,
-      ]),
+    const rows = new Map(
+      configuration.speakers.map((speaker) => [speaker.speakerId, speaker]),
     );
-    const reset = <T extends { speakerId: string }>(speaker: T): T => ({
-      ...speaker,
-      ...defaultSpeakerVoice(
-        { voiceHint: voiceHints.get(speaker.speakerId) },
-        voiceDefaultId,
-        enabledVoices,
-      ),
-    });
+    const reset = <
+      T extends {
+        speakerId: string;
+        voiceId: string | null;
+        serviceId?: string | null | undefined;
+      },
+    >(
+      speaker: T,
+    ): T => {
+      const row = rows.get(speaker.speakerId);
+      const { serviceIdField, ...voice } = defaultSpeakerVoice(
+        {
+          voiceId: speaker.voiceId,
+          serviceId: speaker.serviceId,
+          voiceHint: row?.voiceHint,
+          serviceHint: row?.serviceHint,
+        },
+        serviceOptions,
+      );
+      return {
+        ...speaker,
+        ...voice,
+        ...(serviceIdField === undefined ? {} : { serviceId: serviceIdField }),
+      };
+    };
     setConfiguration((current) => ({
       ...current,
       speakers: current.speakers.map(reset),
@@ -751,48 +818,59 @@ export function useProjectsPageController({
       ...current,
       speakerMappings: current.speakerMappings.map(reset),
     }));
-  }, [configuration.speakers, enabledVoices, updateDraft, voiceDefaultId]);
+  }, [configuration.speakers, enabledVoices, serviceOptions, updateDraft]);
 
   useEffect(() => {
     if (
-      voiceSelectionState !== "ready" ||
+      !servicesSettled ||
       enabledVoices.length === 0 ||
       configuration.speakers.length === 0
     )
       return;
     const replacements = new Map(
-      configuration.speakers.map((speaker) => [
-        speaker.speakerId,
+      configuration.speakers.map((speaker) => {
         // Fills the effective voice only; the override flag is never set here.
-        resolveEffectiveSpeakerVoiceId(speaker, voiceDefaultId, enabledVoices),
-      ]),
+        const resolved = resolveEffectiveSpeakerVoice(speaker, serviceOptions);
+        return [
+          speaker.speakerId,
+          {
+            voiceId: resolved.voiceId ?? speaker.voiceId,
+            ...(resolved.serviceIdField === undefined
+              ? {}
+              : { serviceId: resolved.serviceIdField }),
+          },
+        ] as const;
+      }),
     );
     if (
-      !configuration.speakers.some(
-        (speaker) => replacements.get(speaker.speakerId) !== speaker.voiceId,
-      )
+      !configuration.speakers.some((speaker) => {
+        const next = replacements.get(speaker.speakerId);
+        return (
+          next !== undefined &&
+          (next.voiceId !== speaker.voiceId ||
+            ("serviceId" in next && next.serviceId !== speaker.serviceId))
+        );
+      })
     )
       return;
+    const apply = <T extends { speakerId: string }>(speaker: T): T => ({
+      ...speaker,
+      ...replacements.get(speaker.speakerId),
+    });
     setConfiguration((current) => ({
       ...current,
-      speakers: current.speakers.map((speaker) => ({
-        ...speaker,
-        voiceId: replacements.get(speaker.speakerId) ?? speaker.voiceId,
-      })),
+      speakers: current.speakers.map(apply),
     }));
     updateDraft((current) => ({
       ...current,
-      speakerMappings: current.speakerMappings.map((speaker) => ({
-        ...speaker,
-        voiceId: replacements.get(speaker.speakerId) ?? speaker.voiceId,
-      })),
+      speakerMappings: current.speakerMappings.map(apply),
     }));
   }, [
     configuration.speakers,
     enabledVoices,
+    serviceOptions,
+    servicesSettled,
     updateDraft,
-    voiceDefaultId,
-    voiceSelectionState,
   ]);
 
   const performSave = useCallback(async (): Promise<boolean> => {
@@ -890,6 +968,7 @@ export function useProjectsPageController({
               discovered: _discovered,
               occurrenceCount: _occurrenceCount,
               voiceHint: _voiceHint,
+              serviceHint: _serviceHint,
               ...item
             }) => item,
           );
@@ -942,22 +1021,16 @@ export function useProjectsPageController({
     };
   }, [isDirty]);
 
-  const scriptVoiceStatuses = useMemo(
+  const scriptDeliverySpeakers = useMemo(
     () =>
-      new Map(
-        configuration.speakers.map((speaker) => [
-          speaker.speakerId,
-          voiceSelectionState === "ready" && enabledVoices.length > 0
-            ? scriptVoiceStatus(speaker, enabledVoices)
-            : speaker.voiceHint === undefined
-              ? ("none" as const)
-              : speaker.voiceOverride === true &&
-                  speaker.voiceId !== speaker.voiceHint
-                ? ("overridden" as const)
-                : ("following" as const),
-        ]),
+      new Set(
+        analysis?.parseResult.nodes.flatMap((node) =>
+          node.type === "speech" && node.delivery !== undefined
+            ? [node.speakerId]
+            : [],
+        ) ?? [],
       ),
-    [configuration.speakers, enabledVoices, voiceSelectionState],
+    [analysis],
   );
   const dryRun: AuthoringDryRunResult | undefined = useMemo(() => {
     if (!analysis) return undefined;
@@ -968,28 +1041,38 @@ export function useProjectsPageController({
       speakers: configuration.speakers,
       pauses: configuration.pauses,
     });
-    // The parser has no voice catalog, so unusable script voices are reported
-    // here as non-blocking warnings while the default voice chain applies.
-    const unavailable = configuration.speakers.filter(
-      (speaker) =>
-        speaker.discovered &&
-        scriptVoiceStatuses.get(speaker.speakerId) === "unavailable",
-    );
-    if (unavailable.length === 0) return result;
+    // The parser has no voice catalog, so unusable or ambiguous script voices
+    // and unsupported deliveries are reported here as non-blocking warnings.
+    const voiceIssues =
+      servicesSettled && enabledVoices.length > 0
+        ? configuration.speakers
+            .filter(({ discovered }) => discovered)
+            .flatMap((speaker) =>
+              speakerVoiceIssues(
+                speaker,
+                serviceOptions,
+                scriptDeliverySpeakers.has(speaker.speakerId),
+              ).map((issue) => ({
+                ...issue,
+                severity: "warning" as const,
+                target: { kind: "speaker" as const, id: speaker.speakerId },
+              })),
+            )
+        : [];
+    if (voiceIssues.length === 0) return result;
     return {
       ...result,
       status: result.status === "ready" ? "readyWithWarnings" : result.status,
-      issues: [
-        ...result.issues,
-        ...unavailable.map((speaker) => ({
-          code: "SCRIPT_VOICE_UNAVAILABLE",
-          severity: "warning" as const,
-          message: `Script voice ${speaker.voiceHint ?? ""} for speaker ${speaker.speakerId} is not available for the selected model. Using ${speaker.voiceId ?? "no voice"} instead.`,
-          target: { kind: "speaker" as const, id: speaker.speakerId },
-        })),
-      ],
+      issues: [...result.issues, ...voiceIssues],
     };
-  }, [analysis, configuration, scriptVoiceStatuses]);
+  }, [
+    analysis,
+    configuration,
+    enabledVoices.length,
+    scriptDeliverySpeakers,
+    serviceOptions,
+    servicesSettled,
+  ]);
   const estimablePlan = useMemo<EstimablePlan | undefined>(() => {
     if (!dryRun) return undefined;
     const speedBySpeaker = new Map(
@@ -1430,6 +1513,7 @@ export function useProjectsPageController({
     enabledVoices,
     presentedEnabledVoices,
     voiceSelectionState,
+    serviceOptions,
     selectedConnection,
     speechCatalogState,
     discover,

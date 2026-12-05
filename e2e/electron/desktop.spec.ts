@@ -104,6 +104,7 @@ test.describe("Electron acceptance", () => {
         "scratchpad",
         "scriptGeneration",
         "speechCache",
+        "speechServices",
         "system",
         "voiceCatalog",
       ],

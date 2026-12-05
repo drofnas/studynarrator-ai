@@ -38,6 +38,9 @@ const summary: ConnectionTestSummary = {
   availableVoiceIds: ["voice"],
 };
 const connection: SpeechBackendConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
   backendId: "speaches",
   baseUrl: "http://127.0.0.1:8000",
   suppliedUrlForm: "root",
@@ -215,5 +218,84 @@ describe("ConnectionProvider", () => {
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     expect(screen.getByText(connection.baseUrl!)).toBeInTheDocument();
     expect(screen.getByText("connection loaded")).toBeInTheDocument();
+  });
+  it("acts on the first service through legacy operations without service management", async () => {
+    const update = vi.fn(async () => ({
+      ...connection,
+      baseUrl: "http://127.0.0.1:8100",
+    }));
+    const test = vi.fn(async () => summary);
+    const exportDiagnostics = vi.fn();
+    const completeOnboarding = vi.fn(async () => ({
+      onboardingCompletedAt: timestamp,
+      client: "web" as const,
+    }));
+    const connectionClient: SpeechBackendConnectionClient = {
+      get: vi.fn(async () => connection),
+      update,
+      test,
+      discoverSpeechCatalog: vi.fn(async () => catalog),
+      exportDiagnostics,
+      getSetupState: vi.fn(async () => ({
+        onboardingCompletedAt: null,
+        client: "web" as const,
+      })),
+      completeOnboarding,
+    };
+    let workspace: ReturnType<typeof useConnections> | undefined;
+    function Capture() {
+      workspace = useConnections();
+      return (
+        <span>
+          {workspace.services.map(({ shortName }) => shortName).join(",")}
+        </span>
+      );
+    }
+    render(
+      <ConnectionProvider
+        connectionClient={connectionClient}
+        voiceCatalog={{ get: vi.fn(), replace: vi.fn() }}
+      >
+        <Capture />
+      </ConnectionProvider>,
+    );
+    expect(await screen.findByText("speaches")).toBeInTheDocument();
+
+    await workspace!.updateService("speaches", {
+      shortName: "speaches",
+      baseUrl: "http://127.0.0.1:8100",
+      defaultModelId: "model",
+      defaultVoiceId: "voice",
+      timeoutSeconds: 30,
+    });
+    expect(update).toHaveBeenCalledWith({
+      baseUrl: "http://127.0.0.1:8100",
+      defaultModelId: "model",
+      defaultVoiceId: "voice",
+      timeoutSeconds: 30,
+    });
+    await expect(workspace!.testService("speaches")).resolves.toEqual(summary);
+    expect(test).toHaveBeenCalledTimes(1);
+    expect(completeOnboarding).toHaveBeenCalledTimes(1);
+    await workspace!.exportServiceDiagnostics("speaches");
+    expect(exportDiagnostics).toHaveBeenCalledTimes(1);
+    await expect(
+      workspace!.createService({
+        kind: "mlxAudio",
+        shortName: "mlx",
+        baseUrl: null,
+        defaultModelId: null,
+        defaultVoiceId: null,
+      }),
+    ).rejects.toThrow("Speech service management is unavailable.");
+    await expect(workspace!.reorderServices(["speaches"])).rejects.toThrow(
+      "Speech service management is unavailable.",
+    );
+    await expect(workspace!.removeService("speaches")).rejects.toThrow(
+      "Speech service management is unavailable.",
+    );
+    await expect(workspace!.testService("other")).rejects.toThrow(
+      "Speech service management is unavailable.",
+    );
   });
 });

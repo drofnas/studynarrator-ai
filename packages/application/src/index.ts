@@ -143,9 +143,11 @@ export {
   ConnectionCatalogError,
   classifyEndpoint,
   createConnectionService,
+  createSpeechServiceService,
   createVoiceCatalogService,
   type ConnectionCatalogRunner,
   type ConnectionRepository,
+  type SpeechServiceManagementRepository,
 } from "./connections.js";
 export { APPLICATION_SERVICE_MANIFEST } from "./serviceManifest.js";
 export type {

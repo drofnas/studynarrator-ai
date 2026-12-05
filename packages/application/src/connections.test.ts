@@ -2,18 +2,25 @@ import { describe, expect, it, vi } from "vitest";
 import {
   SpeechBackendConnectionSchema,
   type ConnectionTestSummary,
+  type SpeechBackendConnection,
   type SpeechBackendConnectionAuthoring,
   type SpeechCatalog,
+  type SpeechServiceCreateInput,
+  type SpeechServiceReorderInput,
+  type SpeechServiceUpdateInput,
   type VoiceCatalog,
   type VoiceCatalogAuthoring,
 } from "@studynarrator/shared-types";
+import { SpeachesCatalogError } from "@studynarrator/speaches-adapter";
 import {
   ConnectionCatalogError,
   classifyEndpoint,
   createConnectionService,
+  createSpeechServiceService,
   createVoiceCatalogService,
   type ConnectionCatalogRunner,
   type ConnectionRepository,
+  type SpeechServiceManagementRepository,
 } from "./connections.js";
 import { APPLICATION_SERVICE_MANIFEST } from "./serviceManifest.js";
 
@@ -46,6 +53,9 @@ const connected: ConnectionTestSummary = {
 class MemoryRepository implements ConnectionRepository {
   setup = { onboardingCompletedAt: null as string | null };
   connection = SpeechBackendConnectionSchema.parse({
+    serviceId: "speaches",
+    shortName: "speaches",
+    position: 0,
     backendId: "speaches",
     baseUrl: null,
     suppliedUrlForm: "unconfigured",
@@ -276,6 +286,41 @@ describe("connection service", () => {
     expect(ConnectionCatalogError).toBeDefined();
   });
 
+  it("names the service kind in catalog discovery errors", async () => {
+    const repository = new MemoryRepository();
+    const empty = service(
+      repository,
+      vi.fn(async () => ({ schemaVersion: 1 as const, models: [] })),
+    );
+    await expect(
+      empty.discoverSpeechCatalog({
+        kind: "mlxAudio",
+        baseUrl: "http://127.0.0.1:8000",
+      }),
+    ).rejects.toThrow(
+      "This MLX Audio server did not report any speech models.",
+    );
+    const unavailable = service(
+      repository,
+      vi.fn(async () => {
+        throw new SpeachesCatalogError("unavailable", "upstream detail", true);
+      }),
+    );
+    await expect(
+      unavailable.discoverSpeechCatalog({
+        kind: "mlxAudio",
+        baseUrl: "http://127.0.0.1:8000",
+      }),
+    ).rejects.toThrow(
+      "The MLX Audio server is unavailable. Check its address and try again.",
+    );
+    await expect(
+      unavailable.discoverSpeechCatalog({ baseUrl: "http://127.0.0.1:8000" }),
+    ).rejects.toThrow(
+      "The Speaches server is unavailable. Check its address and try again.",
+    );
+  });
+
   it("normalizes URLs and emits redacted diagnostics", async () => {
     const repository = new MemoryRepository();
     const connection = service(repository);
@@ -305,4 +350,284 @@ describe("endpoint redaction", () => {
       expect(classifyEndpoint(url)).toBe(classification);
     },
   );
+});
+
+class MemorySpeechServiceRepository implements SpeechServiceManagementRepository {
+  services: SpeechBackendConnection[] = [
+    { ...new MemoryRepository().connection },
+  ];
+  writes: Array<{ serviceId: string; suppliedUrlForm: string }> = [];
+  private next = 1;
+
+  private conflict(message: string) {
+    return Object.assign(new Error(message), { code: "PERSISTENCE_CONFLICT" });
+  }
+  private renumber() {
+    this.services = this.services.map((service, position) => ({
+      ...service,
+      position,
+    }));
+  }
+  listSpeechServices() {
+    return this.services.map((service) => ({ ...service }));
+  }
+  getSpeechService(serviceId: string) {
+    const service = this.services.find(
+      (candidate) => candidate.serviceId === serviceId,
+    );
+    if (!service)
+      throw Object.assign(new Error("The speech service was not found."), {
+        code: "PERSISTENCE_NOT_FOUND",
+      });
+    return { ...service };
+  }
+  createSpeechService(
+    input: SpeechServiceCreateInput,
+    suppliedUrlForm: "root" | "v1" | "unconfigured",
+  ) {
+    if (this.services.some(({ shortName }) => shortName === input.shortName))
+      throw this.conflict("Duplicate short name.");
+    const serviceId = `00000000-0000-4000-8000-00000000000${String(this.next++)}`;
+    this.services.push(
+      SpeechBackendConnectionSchema.parse({
+        ...this.services[0],
+        serviceId,
+        shortName: input.shortName,
+        backendId: input.kind,
+        baseUrl: input.baseUrl ?? null,
+        suppliedUrlForm,
+        configured: false,
+        defaultModelId: input.defaultModelId ?? null,
+        defaultVoiceId: input.defaultVoiceId ?? null,
+        lastTestSummary: null,
+        lastTestedAt: null,
+        lastSuccessfulTestAt: null,
+      }),
+    );
+    this.renumber();
+    this.writes.push({ serviceId, suppliedUrlForm });
+    return this.getSpeechService(serviceId);
+  }
+  replaceSpeechService(
+    serviceId: string,
+    input: SpeechServiceUpdateInput,
+    suppliedUrlForm: "root" | "v1" | "unconfigured",
+  ) {
+    const service = this.getSpeechService(serviceId);
+    if (
+      this.services.some(
+        (candidate) =>
+          candidate.shortName === input.shortName &&
+          candidate.serviceId !== serviceId,
+      )
+    )
+      throw this.conflict("Duplicate short name.");
+    this.services = this.services.map((candidate) =>
+      candidate.serviceId === serviceId
+        ? {
+            ...service,
+            shortName: input.shortName,
+            baseUrl: input.baseUrl ?? null,
+            suppliedUrlForm,
+            defaultModelId: input.defaultModelId ?? null,
+            defaultVoiceId: input.defaultVoiceId ?? null,
+          }
+        : candidate,
+    );
+    this.writes.push({ serviceId, suppliedUrlForm });
+    return this.getSpeechService(serviceId);
+  }
+  deleteSpeechService(serviceId: string) {
+    this.getSpeechService(serviceId);
+    if (this.services.length === 1)
+      throw this.conflict("At least one speech service must remain.");
+    this.services = this.services.filter(
+      (candidate) => candidate.serviceId !== serviceId,
+    );
+    this.renumber();
+    return this.listSpeechServices();
+  }
+  reorderSpeechServices(input: SpeechServiceReorderInput) {
+    if (input.serviceIds.length !== this.services.length)
+      throw this.conflict("Incomplete order.");
+    this.services = input.serviceIds.map((id) => this.getSpeechService(id));
+    this.renumber();
+    return this.listSpeechServices();
+  }
+  recordSpeechServiceTest(serviceId: string, summary: ConnectionTestSummary) {
+    this.services = this.services.map((candidate) =>
+      candidate.serviceId === serviceId
+        ? {
+            ...candidate,
+            lastTestedAt: summary.testedAt,
+            lastTestSummary: summary,
+          }
+        : candidate,
+    );
+    return this.getSpeechService(serviceId);
+  }
+}
+
+function speechServiceService(repository: MemorySpeechServiceRepository) {
+  const diagnose = vi.fn(async (_input: { kind?: string | undefined }) => ({
+    normalizedUrl: null,
+    summary: connected,
+  }));
+  return {
+    diagnose,
+    client: createSpeechServiceService({
+      repository,
+      context: { client: "web", nodeVersion: "26.0.0", electronVersion: null },
+      diagnose,
+    }),
+  };
+}
+
+describe("speech service management", () => {
+  it("executes every speech service method listed in the manifest", async () => {
+    const repository = new MemorySpeechServiceRepository();
+    const { client, diagnose } = speechServiceService(repository);
+    expect(
+      Object.keys(client)
+        .map((key) => `speechServices.${key}`)
+        .sort(),
+    ).toEqual(
+      APPLICATION_SERVICE_MANIFEST.filter((path) =>
+        path.startsWith("speechServices."),
+      ).sort(),
+    );
+
+    const created = await client.create({
+      kind: "mlxAudio",
+      shortName: " MLX ",
+      baseUrl: "http://127.0.0.1:8001/v1",
+      defaultModelId: "mlx-model",
+      defaultVoiceId: "vivian",
+    });
+    expect(created).toMatchObject({
+      shortName: "mlx",
+      backendId: "mlxAudio",
+      baseUrl: "http://127.0.0.1:8001",
+      suppliedUrlForm: "v1",
+      position: 1,
+    });
+    const updated = await client.update(created.serviceId, {
+      shortName: "qwen",
+      baseUrl: "http://127.0.0.1:8001",
+      defaultModelId: "mlx-model",
+      defaultVoiceId: "ryan",
+    });
+    expect(updated).toMatchObject({
+      shortName: "qwen",
+      suppliedUrlForm: "root",
+    });
+    await expect(client.list()).resolves.toHaveLength(2);
+    const reordered = await client.reorder({
+      serviceIds: [created.serviceId, "speaches"],
+    });
+    expect(reordered.map(({ serviceId }) => serviceId)).toEqual([
+      created.serviceId,
+      "speaches",
+    ]);
+    await expect(client.test(created.serviceId)).resolves.toEqual(connected);
+    expect(diagnose).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "mlxAudio",
+        baseUrl: "http://127.0.0.1:8001",
+        modelId: "mlx-model",
+        voiceId: "ryan",
+      }),
+    );
+    const diagnostics = await client.exportDiagnostics(created.serviceId);
+    expect(diagnostics).toMatchObject({
+      endpointClass: "loopback",
+      modelId: "mlx-model",
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain("127.0.0.1");
+    await expect(client.remove(created.serviceId)).resolves.toMatchObject([
+      { serviceId: "speaches", position: 0 },
+    ]);
+  });
+
+  it("keeps stable persistence error codes and rejects malformed input", async () => {
+    const repository = new MemorySpeechServiceRepository();
+    const { client } = speechServiceService(repository);
+    await expect(client.remove("speaches")).rejects.toMatchObject({
+      code: "PERSISTENCE_CONFLICT",
+    });
+    await expect(
+      client.create({
+        kind: "speaches",
+        shortName: "speaches",
+        baseUrl: null,
+        defaultModelId: null,
+        defaultVoiceId: null,
+      }),
+    ).rejects.toMatchObject({ code: "PERSISTENCE_CONFLICT" });
+    await expect(client.test("unknown")).rejects.toMatchObject({
+      code: "PERSISTENCE_NOT_FOUND",
+    });
+    await expect(client.exportDiagnostics("speaches")).rejects.toMatchObject({
+      code: "CONNECTION_CONFIGURATION",
+    });
+    await expect(client.remove("../escape")).rejects.toHaveProperty("issues");
+    await expect(
+      client.create({
+        kind: "speaches",
+        shortName: "with space",
+        baseUrl: null,
+        defaultModelId: null,
+        defaultVoiceId: null,
+      }),
+    ).rejects.toHaveProperty("issues");
+    await expect(
+      client.update("speaches", {
+        shortName: "speaches",
+        baseUrl: null,
+        defaultModelId: null,
+        defaultVoiceId: null,
+        apiKey: "test-secret-must-not-appear",
+      } as never),
+    ).rejects.toHaveProperty("issues");
+    expect(repository.writes).toHaveLength(0);
+  });
+
+  it("tests the first service with its kind through the legacy connection API", async () => {
+    const repository = new MemoryRepository();
+    repository.connection = { ...repository.connection, backendId: "mlxAudio" };
+    const diagnose = vi.fn(async () => ({
+      normalizedUrl: null,
+      summary: connected,
+    }));
+    const connection = createConnectionService({
+      repository,
+      context: { client: "web", nodeVersion: "26.0.0", electronVersion: null },
+      diagnose,
+    });
+    await connection.test();
+    expect(diagnose).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "mlxAudio" }),
+    );
+  });
+
+  it("discovers a catalog with the requested kind", async () => {
+    const discover = vi.fn(
+      async (_input: Parameters<ConnectionCatalogRunner>[0]) => ({
+        schemaVersion: 1 as const,
+        models: [{ modelId: "model", voices: [] }],
+      }),
+    );
+    const connection = service(new MemoryRepository(), discover);
+    await connection.discoverSpeechCatalog({
+      kind: "mlxAudio",
+      baseUrl: "http://127.0.0.1:8001",
+    });
+    await connection.discoverSpeechCatalog({
+      baseUrl: "http://127.0.0.1:8000",
+    });
+    expect(discover.mock.calls.map(([input]) => input.kind)).toEqual([
+      "mlxAudio",
+      "speaches",
+    ]);
+  });
 });

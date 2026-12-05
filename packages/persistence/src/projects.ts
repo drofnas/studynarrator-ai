@@ -81,6 +81,8 @@ export function createProjectRepository(dependencies: {
         displayName: speaker.display_name,
         voiceId: speaker.voice_id,
         voiceOverride: speaker.voice_override === 1,
+        serviceId: speaker.service_id,
+        delivery: speaker.delivery,
         speed: speaker.speed,
         gainDb: speaker.gain_db,
         roleDescription: speaker.role_description,
@@ -192,10 +194,22 @@ export function createProjectRepository(dependencies: {
         database
           .prepare("DELETE FROM speaker_mappings WHERE project_id = ?")
           .run(projectId);
+        const serviceExists = database.prepare(
+          "SELECT 1 FROM speech_services WHERE id = ?",
+        );
+        for (const serviceId of new Set(
+          input.speakerMappings.flatMap(({ serviceId }) =>
+            serviceId ? [serviceId] : [],
+          ),
+        ))
+          if (serviceExists.get(serviceId) === undefined)
+            throw new PersistenceNotFoundError(
+              `Speech service ${serviceId} was not found.`,
+            );
         const insertSpeaker = database.prepare(`
           INSERT INTO speaker_mappings (
-            project_id, speaker_id, ordinal, display_name, voice_id, voice_override, speed, gain_db, role_description, sample_text
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            project_id, speaker_id, ordinal, display_name, voice_id, voice_override, service_id, delivery, speed, gain_db, role_description, sample_text
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         input.speakerMappings.forEach((speaker, ordinal) =>
           insertSpeaker.run(
@@ -205,6 +219,8 @@ export function createProjectRepository(dependencies: {
             speaker.displayName,
             speaker.voiceId,
             speaker.voiceOverride === true ? 1 : 0,
+            speaker.serviceId ?? null,
+            speaker.delivery ?? null,
             speaker.speed,
             speaker.gainDb,
             speaker.roleDescription,
@@ -298,8 +314,8 @@ export function createProjectRepository(dependencies: {
           );
         const insertSpeaker = database.prepare(`
           INSERT INTO speaker_mappings (
-            project_id, speaker_id, ordinal, display_name, voice_id, voice_override, speed, gain_db, role_description, sample_text
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            project_id, speaker_id, ordinal, display_name, voice_id, voice_override, service_id, delivery, speed, gain_db, role_description, sample_text
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         source.speakerMappings.forEach((speaker, ordinal) =>
           insertSpeaker.run(
@@ -309,6 +325,8 @@ export function createProjectRepository(dependencies: {
             speaker.displayName,
             speaker.voiceId,
             speaker.voiceOverride === true ? 1 : 0,
+            speaker.serviceId ?? null,
+            speaker.delivery ?? null,
             speaker.speed,
             speaker.gainDb,
             speaker.roleDescription,

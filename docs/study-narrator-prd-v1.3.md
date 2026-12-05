@@ -1898,6 +1898,11 @@ GET|PUT /api/lexicon/global
 GET|PUT /api/connection
 POST   /api/connection/{test,speech-catalog}
 GET    /api/connection/diagnostics
+GET|POST /api/speech-services
+PUT    /api/speech-services/order
+PUT|DELETE /api/speech-services/:serviceId
+POST   /api/speech-services/:serviceId/test
+GET    /api/speech-services/:serviceId/diagnostics
 GET    /api/setup
 POST   /api/setup/complete
 GET|PUT /api/voice-catalog
@@ -1906,7 +1911,9 @@ GET|DELETE /api/speech-cache
 DELETE /api/speech-cache/:cacheKey
 ```
 
-Electron exposes the same high-level operations from the shared persistence, connection, Scratchpad, preview, speech-cache, render-plan, render, script-generation, and diagnostics channel constants. Its public IPC manifest is contract-tested against every registered handler and preload invocation; it does not expose raw filesystem, database, HTTP, or process primitives.
+The `/api/connection` routes act on the first speech service in order; `/api/speech-services` manages the ordered list described in ADR 0003. A duplicate short name, removing the last service, or a reorder that does not list every service exactly once returns `409 CONFLICT`; an unknown service ID returns `404 NOT_FOUND`.
+
+Electron exposes the same high-level operations from the shared persistence, connection, speech-service, Scratchpad, preview, speech-cache, render-plan, render, script-generation, and diagnostics channel constants. Its public IPC manifest is contract-tested against every registered handler and preload invocation; it does not expose raw filesystem, database, HTTP, or process primitives.
 
 Shared Zod schemas or equivalent runtime validators must validate inputs and outputs at REST and IPC boundaries.
 
