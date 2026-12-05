@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type {
   SpeechBackendConnectionClient,
+  SpeechServiceClient,
   VoiceCatalogClient,
 } from "./connections.js";
 import type { PersistenceClient } from "./persistence.js";
@@ -134,6 +135,7 @@ export interface StudyNarratorBridge {
   system: SystemClient;
   persistence: PersistenceClient;
   connection: SpeechBackendConnectionClient;
+  speechServices: SpeechServiceClient;
   voiceCatalog: VoiceCatalogClient;
   scratchpad: ScratchpadClient;
   projectPreview: ProjectPreviewClient;

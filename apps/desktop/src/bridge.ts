@@ -39,6 +39,8 @@ import {
   FileExportResultSchema,
   ScratchpadPreviewResultSchema,
   SPEECH_CACHE_CHANNELS,
+  SPEECH_SERVICE_CHANNELS,
+  SpeechServiceCollectionSchema,
   SpeechCacheCleanupResultSchema,
   SpeechCacheClearAllInputSchema,
   SpeechCacheStatusSchema,
@@ -52,6 +54,7 @@ import {
   type ScratchpadClient,
   type ScriptGenerationClient,
   type SpeechCacheClient,
+  type SpeechServiceClient,
   type StudyNarratorBridge,
   type SystemDiagnostics,
   type VoiceCatalogClient,
@@ -232,6 +235,43 @@ export function createPreloadBridge(
       );
     },
   };
+  const speechServices: SpeechServiceClient = {
+    async list() {
+      return SpeechServiceCollectionSchema.parse(
+        await invoke(SPEECH_SERVICE_CHANNELS.list),
+      );
+    },
+    async create(input) {
+      return SpeechBackendConnectionSchema.parse(
+        await invoke(SPEECH_SERVICE_CHANNELS.create, input),
+      );
+    },
+    async update(serviceId, service) {
+      return SpeechBackendConnectionSchema.parse(
+        await invoke(SPEECH_SERVICE_CHANNELS.update, { serviceId, service }),
+      );
+    },
+    async remove(serviceId) {
+      return SpeechServiceCollectionSchema.parse(
+        await invoke(SPEECH_SERVICE_CHANNELS.remove, { serviceId }),
+      );
+    },
+    async reorder(input) {
+      return SpeechServiceCollectionSchema.parse(
+        await invoke(SPEECH_SERVICE_CHANNELS.reorder, input),
+      );
+    },
+    async test(serviceId) {
+      return ConnectionTestSummarySchema.parse(
+        await invoke(SPEECH_SERVICE_CHANNELS.test, { serviceId }),
+      );
+    },
+    async exportDiagnostics(serviceId) {
+      return RedactedConnectionDiagnosticsSchema.parse(
+        await invoke(SPEECH_SERVICE_CHANNELS.exportDiagnostics, { serviceId }),
+      );
+    },
+  };
   const voiceCatalog: VoiceCatalogClient = {
     async get(modelId) {
       return VoiceCatalogSchema.parse(
@@ -409,6 +449,7 @@ export function createPreloadBridge(
     }),
     persistence: Object.freeze(persistence),
     connection: Object.freeze(connection),
+    speechServices: Object.freeze(speechServices),
     voiceCatalog: Object.freeze(voiceCatalog),
     scratchpad: Object.freeze(scratchpad),
     projectPreview: Object.freeze(projectPreview),

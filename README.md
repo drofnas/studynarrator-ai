@@ -64,7 +64,7 @@ formatting, reports, dependency changes, and cleanup.
 
 ## Application surfaces
 
-The primary navigation is **Projects**, **Prompt Kit**, **Quick Scratchpad**, **Settings**, and **System diagnostics**. Settings contains **General**, **Voices**, **Lexicon**, **Timings**, and **Retention**. Web requests use the manifest-backed `/api` surface for runtime diagnostics, projects, prompt export, previews, render plans and renders, pacing, preferences, the global lexicon, the singleton connection, setup, voice catalogs, Scratchpad, and speech-cache controls. Electron exposes the same operations through its validated public IPC manifest; operation names are contract-tested in both transports.
+The primary navigation is **Projects**, **Prompt Kit**, **Quick Scratchpad**, **Settings**, and **System diagnostics**. Settings contains **General**, **Voices**, **Lexicon**, **Timings**, and **Retention**. Web requests use the manifest-backed `/api` surface for runtime diagnostics, projects, prompt export, previews, render plans and renders, pacing, preferences, the global lexicon, the first-service connection, the ordered speech-service list, setup, voice catalogs, Scratchpad, and speech-cache controls. Electron exposes the same operations through its validated public IPC manifest; operation names are contract-tested in both transports.
 
 Projects can be searched by name or description. On narrow screens, the library
 stacks each project's description and audio statistics beneath its name. The

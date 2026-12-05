@@ -220,6 +220,18 @@ export type SpeechServiceReorderInput = z.input<
   typeof SpeechServiceReorderInputSchema
 >;
 
+/** IPC envelope for operations addressed to one service. */
+export const SpeechServiceIdInputSchema = z
+  .object({ serviceId: SpeechServiceIdSchema })
+  .strict();
+/** IPC envelope for `speech-service.update`. */
+export const SpeechServiceUpdateRequestSchema = z
+  .object({
+    serviceId: SpeechServiceIdSchema,
+    service: SpeechServiceUpdateInputSchema,
+  })
+  .strict();
+
 export interface SpeechServiceClient {
   list(): Promise<SpeechBackendConnection[]>;
   create(input: SpeechServiceCreateInput): Promise<SpeechBackendConnection>;
