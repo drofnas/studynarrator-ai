@@ -9,8 +9,14 @@ import type {
 } from "@studynarrator/shared-types";
 import {
   CONNECTION_DIAGNOSTIC_SCHEMA_VERSION,
+  SPEECH_SERVICE_KIND_LABELS,
   SpeechCatalogSchema,
+  type SpeechServiceKind,
 } from "@studynarrator/shared-types";
+import {
+  knownMlxAudioVoices,
+  mlxAudioSpeechCatalog,
+} from "./mlxAudioModels.js";
 import {
   type NormalizedSpeachesUrl,
   type SpeachesAdapterDependencies,
@@ -42,6 +48,8 @@ const STAGE_NAMES = [
 ] as const;
 
 interface SpeachesDiagnosticInput {
+  /** Backend dialect; defaults to Speaches. */
+  kind?: SpeechServiceKind | undefined;
   baseUrl: string;
   modelId: string | null;
   voiceId: string | null;
@@ -74,6 +82,8 @@ export class SpeachesCatalogError extends Error {
 }
 
 export interface SpeachesCatalogInput {
+  /** Backend dialect; defaults to Speaches. */
+  kind?: SpeechServiceKind | undefined;
   baseUrl: string;
   apiKey?: string | undefined;
   timeoutSeconds: number;
@@ -311,20 +321,21 @@ async function readJson(response: Response): Promise<unknown> {
 
 function catalogFailure(
   error: unknown,
-  externalSignal?: AbortSignal,
+  externalSignal: AbortSignal | undefined,
+  label: string,
 ): SpeachesCatalogError {
   if (error instanceof SpeachesCatalogError) return error;
   if (isRedirectRejection(error))
     return new SpeachesCatalogError(
       "invalidResponse",
-      "Speaches attempted a redirect, which is not allowed.",
+      `${label} attempted a redirect, which is not allowed.`,
       false,
     );
   if (error instanceof DiagnosticFailure) {
     if (error.kind === "invalid-response")
       return new SpeachesCatalogError(
         "invalidResponse",
-        "Speaches returned invalid speech-model metadata.",
+        `${label} returned invalid speech-model metadata.`,
         false,
       );
     if (error.kind === "aborted")
@@ -335,7 +346,7 @@ function catalogFailure(
       );
     return new SpeachesCatalogError(
       "unavailable",
-      "The configured Speaches service could not provide its speech catalog.",
+      `The configured ${label} service could not provide its speech catalog.`,
       true,
     );
   }
@@ -358,7 +369,7 @@ function catalogFailure(
   }
   return new SpeachesCatalogError(
     "unavailable",
-    "The configured Speaches service could not provide its speech catalog.",
+    `The configured ${label} service could not provide its speech catalog.`,
     true,
   );
 }
@@ -381,13 +392,15 @@ export async function discoverSpeachesSpeechCatalog(
       false,
     );
   }
+  const kind = input.kind ?? "speaches";
+  const label = SPEECH_SERVICE_KIND_LABELS[kind];
   let normalized: NormalizedSpeachesUrl;
   try {
     normalized = normalizeSpeachesUrl(input.baseUrl);
   } catch {
     throw new SpeachesCatalogError(
       "configurationError",
-      "The connection has an invalid Speaches URL.",
+      `The connection has an invalid ${label} URL.`,
       false,
     );
   }
@@ -405,7 +418,9 @@ export async function discoverSpeachesSpeechCatalog(
     const signal = combinedSignal(input.timeoutSeconds, input.signal);
     try {
       const response = await fetchImpl(
-        `${normalized.rootUrl}/v1/audio/models`,
+        // MLX Audio has no speech catalog; its model list reports what is
+        // loaded, merged below with the models StudyNarrator knows.
+        `${normalized.rootUrl}${kind === "mlxAudio" ? "/v1/models" : "/v1/audio/models"}`,
         {
           method: "GET",
           redirect: "error",
@@ -416,7 +431,7 @@ export async function discoverSpeachesSpeechCatalog(
       if (response.status === 401 || response.status === 403) {
         throw new SpeachesCatalogError(
           "authenticationRequired",
-          "Speaches rejected authentication for speech catalog discovery.",
+          `${label} rejected authentication for speech catalog discovery.`,
           false,
           response.status,
         );
@@ -424,7 +439,7 @@ export async function discoverSpeachesSpeechCatalog(
       if (response.status === 429 || response.status >= 500) {
         throw new SpeachesCatalogError(
           "unavailable",
-          "Speaches is temporarily unavailable for speech catalog discovery.",
+          `${label} is temporarily unavailable for speech catalog discovery.`,
           true,
           response.status,
         );
@@ -432,20 +447,25 @@ export async function discoverSpeachesSpeechCatalog(
       if (!response.ok) {
         throw new SpeachesCatalogError(
           "invalidResponse",
-          "Speaches rejected speech catalog discovery.",
+          `${label} rejected speech catalog discovery.`,
           false,
           response.status,
         );
       }
-      return parseSpeechCatalog(await readJson(response));
+      const payload = await readJson(response);
+      return kind === "mlxAudio"
+        ? SpeechCatalogSchema.parse(
+            mlxAudioSpeechCatalog(parseIdentifiers(payload, ["id", "model"])),
+          )
+        : parseSpeechCatalog(payload);
     } catch (error) {
-      const failure = catalogFailure(error, input.signal);
+      const failure = catalogFailure(error, input.signal, label);
       if (!failure.retryable || attempt === maximumAttempts) throw failure;
       lastFailure = failure;
       try {
         await sleep(Math.min(1_000, 100 * 2 ** (attempt - 1)), input.signal);
       } catch (sleepError) {
-        throw catalogFailure(sleepError, input.signal);
+        throw catalogFailure(sleepError, input.signal, label);
       }
     }
   }
@@ -487,6 +507,8 @@ export async function diagnoseSpeaches(
   const tcpConnect = dependencies.connect ?? connectTcp;
   const audioProbe = dependencies.probeAudio ?? probeAudioWithFfprobe;
   const testedAt = (dependencies.now ?? (() => new Date()))();
+  const kind = input.kind ?? "speaches";
+  const label = SPEECH_SERVICE_KIND_LABELS[kind];
   const stages: ConnectionDiagnosticStage[] = [];
   let normalized: NormalizedSpeachesUrl;
   let started = performance.now();
@@ -568,12 +590,16 @@ export async function diagnoseSpeaches(
   let response: Response;
   started = performance.now();
   try {
-    response = await fetchImpl(`${normalized.rootUrl}/health`, {
-      method: "GET",
-      redirect: "error",
-      headers: headers(input.apiKey),
-      signal,
-    });
+    // MLX Audio has no /health route; its root answers instead.
+    response = await fetchImpl(
+      `${normalized.rootUrl}${kind === "mlxAudio" ? "/" : "/health"}`,
+      {
+        method: "GET",
+        redirect: "error",
+        headers: headers(input.apiKey),
+        signal,
+      },
+    );
     if (!response.ok && response.status !== 401 && response.status !== 403) {
       stages.push(
         stage(
@@ -601,7 +627,7 @@ export async function diagnoseSpeaches(
         "http",
         "pass",
         "http-reachable",
-        "The Speaches HTTP service responded.",
+        `The ${label} HTTP service responded.`,
         elapsed(started),
       ),
     );
@@ -648,7 +674,7 @@ export async function diagnoseSpeaches(
         response.status === 401
           ? "authentication-required"
           : "authentication-forbidden",
-        "This Speaches server requires authentication, which StudyNarrator AI does not support.",
+        `This ${label} server requires authentication, which StudyNarrator AI does not support.`,
         elapsed(started),
       ),
     );
@@ -709,6 +735,10 @@ export async function diagnoseSpeaches(
   let models: string[];
   try {
     models = parseIdentifiers(await readJson(response), ["id", "model"]);
+    if (kind === "mlxAudio")
+      models = mlxAudioSpeechCatalog(models).models.map(
+        ({ modelId }) => modelId,
+      );
   } catch (error) {
     const failure = errorFailure(error, "models-invalid");
     stages.push(
@@ -748,13 +778,26 @@ export async function diagnoseSpeaches(
       ),
     };
   }
-  if (!models.includes(input.modelId)) {
+  // MLX Audio reports only loaded models and loads others on first use, so an
+  // unlisted model is left to the speech stage to confirm.
+  if (kind === "mlxAudio" && !models.includes(input.modelId)) {
+    models.push(input.modelId);
+    stages.push(
+      stage(
+        "model",
+        "pass",
+        "model-loads-on-demand",
+        "The configured model is not loaded yet; MLX Audio loads it on first use.",
+        elapsed(started),
+      ),
+    );
+  } else if (!models.includes(input.modelId)) {
     stages.push(
       stage(
         "model",
         "fail",
         "model-unavailable",
-        "The configured model was not reported by Speaches.",
+        `The configured model was not reported by ${label}.`,
         elapsed(started),
       ),
     );
@@ -770,48 +813,61 @@ export async function diagnoseSpeaches(
       ),
     };
   }
-  stages.push(
-    stage(
-      "model",
-      "pass",
-      "model-available",
-      "The configured model is available.",
-      elapsed(started),
-    ),
-  );
+  if (stages.at(-1)?.stage !== "model")
+    stages.push(
+      stage(
+        "model",
+        "pass",
+        "model-available",
+        "The configured model is available.",
+        elapsed(started),
+      ),
+    );
 
   started = performance.now();
   let voices: string[] | null = null;
-  try {
-    const catalogResponse = await fetchImpl(
-      `${normalized.rootUrl}/v1/audio/models`,
-      {
-        method: "GET",
-        redirect: "error",
-        headers: headers(input.apiKey),
-        signal,
-      },
-    );
-    if (catalogResponse.ok) {
-      const catalog = parseSpeechCatalog(await readJson(catalogResponse));
-      voices =
-        catalog.models
-          .find(({ modelId }) => modelId === input.modelId)
-          ?.voices.map(({ voiceId }) => voiceId) ?? [];
+  if (kind === "mlxAudio") {
+    // MLX Audio synthesizes unknown voices with a fallback speaker instead of
+    // rejecting them, so a known model's voice list is authoritative.
+    const known = knownMlxAudioVoices(input.modelId);
+    voices = known?.map(({ voiceId }) => voiceId) ?? null;
+    if (input.voiceId && voices && !voices.includes(input.voiceId)) {
       stages.push(
         stage(
           "voice",
-          "pass",
-          voices.includes(input.voiceId ?? "")
-            ? "voice-listed-for-model"
-            : "model-voice-list-checked",
-          "The selected model's voice catalog was checked; speech remains definitive.",
+          "fail",
+          "voice-not-offered",
+          "The configured voice is not one of this model's voices.",
           elapsed(started),
         ),
       );
-    } else {
-      const voiceResponse = await fetchImpl(
-        `${normalized.rootUrl}/v1/audio/voices`,
+      return {
+        normalizedUrl: normalized,
+        summary: result(
+          "voiceUnavailable",
+          testedAt,
+          response.status,
+          stages,
+          models,
+          voices,
+        ),
+      };
+    }
+    stages.push(
+      stage(
+        "voice",
+        voices ? "pass" : "skipped",
+        voices ? "voice-listed-for-model" : "voice-list-unavailable",
+        voices
+          ? "The configured voice is one of this model's voices."
+          : "This model's voices are unknown; speech will verify the voice.",
+        elapsed(started),
+      ),
+    );
+  } else
+    try {
+      const catalogResponse = await fetchImpl(
+        `${normalized.rootUrl}/v1/audio/models`,
         {
           method: "GET",
           redirect: "error",
@@ -819,56 +875,96 @@ export async function diagnoseSpeaches(
           signal,
         },
       );
-      if (voiceResponse.ok) {
-        voices = parseIdentifiers(await readJson(voiceResponse), [
-          "id",
-          "voice_id",
-          "voice",
-        ]);
+      if (catalogResponse.ok) {
+        const catalog = parseSpeechCatalog(await readJson(catalogResponse));
+        voices =
+          catalog.models
+            .find(({ modelId }) => modelId === input.modelId)
+            ?.voices.map(({ voiceId }) => voiceId) ?? [];
         stages.push(
           stage(
             "voice",
             "pass",
             voices.includes(input.voiceId ?? "")
-              ? "voice-listed"
-              : "voice-list-checked",
-            "The optional installation voice catalog was checked; speech remains definitive.",
+              ? "voice-listed-for-model"
+              : "model-voice-list-checked",
+            "The selected model's voice catalog was checked; speech remains definitive.",
             elapsed(started),
           ),
         );
       } else {
+        const voiceResponse = await fetchImpl(
+          `${normalized.rootUrl}/v1/audio/voices`,
+          {
+            method: "GET",
+            redirect: "error",
+            headers: headers(input.apiKey),
+            signal,
+          },
+        );
+        if (voiceResponse.ok) {
+          voices = parseIdentifiers(await readJson(voiceResponse), [
+            "id",
+            "voice_id",
+            "voice",
+          ]);
+          stages.push(
+            stage(
+              "voice",
+              "pass",
+              voices.includes(input.voiceId ?? "")
+                ? "voice-listed"
+                : "voice-list-checked",
+              "The optional installation voice catalog was checked; speech remains definitive.",
+              elapsed(started),
+            ),
+          );
+        } else {
+          stages.push(
+            stage(
+              "voice",
+              "skipped",
+              "voice-list-unavailable",
+              "The optional voice catalog is unavailable; speech will verify the voice.",
+              elapsed(started),
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      if (isRedirectRejection(error)) {
+        const failure = errorFailure(error, "voice-list-unavailable");
         stages.push(
           stage(
             "voice",
-            "skipped",
-            "voice-list-unavailable",
-            "The optional voice catalog is unavailable; speech will verify the voice.",
+            "fail",
+            failure.code,
+            failure.message,
             elapsed(started),
           ),
         );
+        return {
+          normalizedUrl: normalized,
+          summary: result(
+            "disconnected",
+            testedAt,
+            null,
+            stages,
+            models,
+            voices,
+          ),
+        };
       }
-    }
-  } catch (error) {
-    if (isRedirectRejection(error)) {
-      const failure = errorFailure(error, "voice-list-unavailable");
       stages.push(
-        stage("voice", "fail", failure.code, failure.message, elapsed(started)),
+        stage(
+          "voice",
+          "skipped",
+          "voice-list-unavailable",
+          "The optional voice catalog is unavailable; speech will verify the voice.",
+          elapsed(started),
+        ),
       );
-      return {
-        normalizedUrl: normalized,
-        summary: result("disconnected", testedAt, null, stages, models, voices),
-      };
     }
-    stages.push(
-      stage(
-        "voice",
-        "skipped",
-        "voice-list-unavailable",
-        "The optional voice catalog is unavailable; speech will verify the voice.",
-        elapsed(started),
-      ),
-    );
-  }
   if (!input.voiceId) {
     stages[stages.length - 1] = stage(
       "voice",
@@ -1079,7 +1175,7 @@ export async function diagnoseSpeaches(
       "audio",
       "pass",
       "audio-valid-wav",
-      "Speaches returned a decodable WAV response; the diagnostic bytes were discarded.",
+      `${label} returned a decodable WAV response; the diagnostic bytes were discarded.`,
       elapsed(started),
     ),
   );

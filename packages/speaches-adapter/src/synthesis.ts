@@ -10,6 +10,10 @@ import {
   probeAudioWithFfprobe,
   readBoundedBody,
 } from "./httpClient.js";
+import {
+  SPEECH_SERVICE_KIND_LABELS,
+  type SpeechServiceKind,
+} from "@studynarrator/shared-types";
 
 type SpeachesSynthesisErrorCode =
   | "aborted"
@@ -37,6 +41,13 @@ export interface SpeachesSynthesisInput {
   voiceId: string;
   speed: number;
   text: string;
+  /** Backend dialect; defaults to Speaches. */
+  kind?: SpeechServiceKind | undefined;
+  /**
+   * Delivery (emotion/style) instruction. Sent as `instruct` only to kinds
+   * that support it; other kinds ignore it.
+   */
+  instruct?: string | undefined;
   apiKey?: string | undefined;
   timeoutSeconds: number;
   retryCount: number;
@@ -51,13 +62,14 @@ export interface SpeachesSynthesisResult {
 
 function synthesisFailure(
   error: unknown,
-  externalSignal?: AbortSignal,
+  externalSignal: AbortSignal | undefined,
+  label: string,
 ): SpeachesSynthesisError {
   if (error instanceof SpeachesSynthesisError) return error;
   if (isRedirectRejection(error))
     return new SpeachesSynthesisError(
       "selectionRejected",
-      "Speaches attempted a redirect, which is not allowed.",
+      `${label} attempted a redirect, which is not allowed.`,
       false,
     );
   if (externalSignal?.aborted) {
@@ -79,7 +91,7 @@ function synthesisFailure(
   }
   return new SpeachesSynthesisError(
     "unavailable",
-    "The configured Speaches service could not be reached.",
+    `The configured ${label} service could not be reached.`,
     true,
   );
 }
@@ -96,6 +108,12 @@ export async function synthesizeSpeech(
   input: SpeachesSynthesisInput,
   dependencies: SpeachesAdapterDependencies = {},
 ): Promise<SpeachesSynthesisResult> {
+  const kind = input.kind ?? "speaches";
+  const label = SPEECH_SERVICE_KIND_LABELS[kind];
+  const instruct =
+    kind === "mlxAudio" && input.instruct?.trim()
+      ? input.instruct.trim()
+      : undefined;
   if (
     !input.text.trim() ||
     !input.modelId.trim() ||
@@ -126,7 +144,7 @@ export async function synthesizeSpeech(
   } catch {
     throw new SpeachesSynthesisError(
       "configurationError",
-      "The connection has an invalid Speaches URL.",
+      `The connection has an invalid ${label} URL.`,
       false,
     );
   }
@@ -161,6 +179,7 @@ export async function synthesizeSpeech(
             speed: input.speed,
             input: input.text,
             response_format: "wav",
+            ...(instruct === undefined ? {} : { instruct }),
           }),
           signal,
         },
@@ -168,7 +187,7 @@ export async function synthesizeSpeech(
       if (response.status === 401 || response.status === 403) {
         throw new SpeachesSynthesisError(
           "authenticationRequired",
-          "This Speaches server requires authentication, which StudyNarrator AI does not support.",
+          `This ${label} server requires authentication, which StudyNarrator AI does not support.`,
           false,
           response.status,
         );
@@ -176,7 +195,7 @@ export async function synthesizeSpeech(
       if (response.status === 429 || response.status >= 500) {
         throw new SpeachesSynthesisError(
           "unavailable",
-          "Speaches is temporarily unavailable for synthesis.",
+          `${label} is temporarily unavailable for synthesis.`,
           true,
           response.status,
         );
@@ -184,7 +203,7 @@ export async function synthesizeSpeech(
       if (!response.ok) {
         throw new SpeachesSynthesisError(
           "selectionRejected",
-          "Speaches rejected the selected model or voice. Check both selections and retry.",
+          `${label} rejected the selected model or voice. Check both selections and retry.`,
           false,
           response.status,
         );
@@ -202,7 +221,7 @@ export async function synthesizeSpeech(
       ) {
         throw new SpeachesSynthesisError(
           "invalidAudio",
-          "Speaches returned a response that was not WAV audio.",
+          `${label} returned a response that was not WAV audio.`,
           false,
           response.status,
         );
@@ -213,7 +232,7 @@ export async function synthesizeSpeech(
       } catch {
         throw new SpeachesSynthesisError(
           "audioTooLarge",
-          "Speaches returned audio larger than the safe Scratchpad limit.",
+          `${label} returned audio larger than the safe Scratchpad limit.`,
           false,
           response.status,
         );
@@ -221,7 +240,7 @@ export async function synthesizeSpeech(
       if (bytes.byteLength === 0) {
         throw new SpeachesSynthesisError(
           "invalidAudio",
-          "Speaches returned an empty audio result.",
+          `${label} returned an empty audio result.`,
           false,
           response.status,
         );
@@ -230,25 +249,25 @@ export async function synthesizeSpeech(
       try {
         probe = await audioProbe(bytes, signal);
       } catch (error) {
-        throw synthesisFailure(error, input.signal);
+        throw synthesisFailure(error, input.signal, label);
       }
       if (!probe.decodable || !probe.formatName?.includes("wav")) {
         throw new SpeachesSynthesisError(
           "invalidAudio",
-          "Speaches returned WAV data that could not be decoded.",
+          `${label} returned WAV data that could not be decoded.`,
           false,
           response.status,
         );
       }
       return { bytes, mimeType: "audio/wav", attempts: attempt };
     } catch (error) {
-      const failure = synthesisFailure(error, input.signal);
+      const failure = synthesisFailure(error, input.signal, label);
       if (!failure.retryable || attempt === maximumAttempts) throw failure;
       lastFailure = failure;
       try {
         await sleep(Math.min(1_000, 100 * 2 ** (attempt - 1)), input.signal);
       } catch (sleepError) {
-        throw synthesisFailure(sleepError, input.signal);
+        throw synthesisFailure(sleepError, input.signal, label);
       }
     }
   }

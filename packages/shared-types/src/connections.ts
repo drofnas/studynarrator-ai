@@ -19,6 +19,19 @@ export const CONNECTION_CHANNELS = Object.freeze({
   voiceCatalogReplace: "voice-catalog.replace",
 } as const);
 
+/** The HTTP dialect a speech service speaks. See ADR 0003. */
+export const SpeechServiceKindSchema = z.enum(["speaches", "mlxAudio"]);
+export type SpeechServiceKind = z.infer<typeof SpeechServiceKindSchema>;
+export const SPEECH_SERVICE_KIND_LABELS = Object.freeze({
+  speaches: "Speaches",
+  mlxAudio: "MLX Audio",
+} as const satisfies Record<SpeechServiceKind, string>);
+/** Whether a kind accepts a delivery (emotion/style) instruction. */
+export const SPEECH_SERVICE_KIND_SUPPORTS_DELIVERY = Object.freeze({
+  speaches: false,
+  mlxAudio: true,
+} as const satisfies Record<SpeechServiceKind, boolean>);
+
 const ConnectionTestOverallSchema = z.enum([
   "connected",
   "configurationError",
