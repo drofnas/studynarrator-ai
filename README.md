@@ -12,7 +12,7 @@ Use it to:
 - Export prompt kits for creating or updating scripts with an external language model.
 - Continue authoring while the speech server is offline.
 
-StudyNarrator AI does not bundle a speech engine. It sends synthesis requests to an external [Speaches](https://speaches.ai/) server through the OpenAI-compatible text-to-speech API.
+StudyNarrator AI does not bundle a speech engine. It sends synthesis requests to an external [Speaches](https://speaches.ai/) server through the OpenAI-compatible text-to-speech API, and can also use [MLX Audio](https://github.com/Blaizzy/mlx-audio) servers. Several speech services can be configured in order under **Settings › General**; scripts pick one by its short name, as in `[speaker_alice|mlx:vivian|nervous]`, and services that support it follow the optional delivery. See [Add more speech services](SETUP.md#add-more-speech-services).
 
 > **Beta distribution status:** Docker Web is a supported single-user distribution. Its supported Docker upgrade path retains the `studynarrator-data` named volume mounted at `/data`; application migrations run at startup. Electron is available from source only; unsigned desktop installers are not published, and cross-target native verification remains deferred.
 
