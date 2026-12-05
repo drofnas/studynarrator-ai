@@ -29,19 +29,48 @@ import {
   type SpeachesSynthesisInput,
   type SpeachesSynthesisResult,
 } from "@studynarrator/speaches-adapter";
-import type { ConnectionRepository } from "./connections.js";
+import {
+  SPEACHES_CACHE_ADAPTER_ID,
+  SPEACHES_CACHE_ADAPTER_VERSION,
+  requireConfiguredSpeechService,
+  SpeechServiceUnavailableError,
+  sentDelivery,
+  speakerSpeechService,
+  speechCacheAdapterId,
+  type ConfiguredSpeechService,
+  type SpeechServiceRepository,
+} from "./speechServices.js";
 
-export const SPEACHES_CACHE_ADAPTER_ID = "speaches-openai-compatible";
-export const SPEACHES_CACHE_ADAPTER_VERSION = 1;
+export { SPEACHES_CACHE_ADAPTER_ID, SPEACHES_CACHE_ADAPTER_VERSION };
+
+/** Resolve a speaker's configured service, or undefined when it is unusable. */
+function usableSpeakerService(
+  repository: SpeechServiceRepository,
+  serviceId: string | null | undefined,
+  resolved: Map<string, ConfiguredSpeechService | undefined>,
+): ConfiguredSpeechService | undefined {
+  const cacheId = serviceId ?? "";
+  if (resolved.has(cacheId)) return resolved.get(cacheId);
+  let service: ConfiguredSpeechService | undefined;
+  try {
+    service = requireConfiguredSpeechService(
+      speakerSpeechService(repository, serviceId),
+    );
+  } catch {
+    service = undefined;
+  }
+  resolved.set(cacheId, service);
+  return service;
+}
 
 export function createProjectSpeechCacheKeyPlanner(
-  repository: Pick<ConnectionRepository, "getSpeechBackendConnection"> & {
+  repository: SpeechServiceRepository & {
     listGlobalLexicon(): LexiconEntry[];
   },
 ) {
   return (input: ProjectReplaceInput): readonly string[] | undefined => {
-    const connection = repository.getSpeechBackendConnection();
-    if (!connection.baseUrl || !connection.defaultModelId) return undefined;
+    const services = new Map<string, ConfiguredSpeechService | undefined>();
+    if (!usableSpeakerService(repository, null, services)) return undefined;
     const parsed = parseScript({ source: input.scriptSource });
     const timestamp = "2000-01-01T00:00:00.000Z";
     const projectLexicon: LexiconEntry[] = input.lexiconEntries.map(
@@ -80,16 +109,28 @@ export function createProjectSpeechCacheKeyPlanner(
         (candidate) => candidate.speakerId === node.speakerId,
       );
       if (!segment || !speaker?.voiceId) return undefined;
+      const service = usableSpeakerService(
+        repository,
+        speaker.serviceId,
+        services,
+      );
+      if (!service) return undefined;
+      const instruct = sentDelivery(
+        service.backendId,
+        node.delivery,
+        speaker.delivery,
+      );
       keys.add(
         createSpeechCacheKey({
-          adapterId: SPEACHES_CACHE_ADAPTER_ID,
+          adapterId: speechCacheAdapterId(service.backendId),
           adapterVersion: SPEACHES_CACHE_ADAPTER_VERSION,
-          serverIdentity: connection.baseUrl,
-          modelId: connection.defaultModelId,
+          serverIdentity: service.baseUrl,
+          modelId: service.defaultModelId,
           voiceId: speaker.voiceId,
           speed: speaker.speed,
           text: segment.ttsText,
           responseFormat: "wav",
+          ...(instruct === undefined ? {} : { instruct }),
         }),
       );
     }
@@ -98,10 +139,17 @@ export function createProjectSpeechCacheKeyPlanner(
 }
 
 interface CachedSpeechSynthesisInput {
+  /** The service to synthesize with; absent means the first service. */
+  serviceId?: string;
   modelId: string;
   voiceId: string;
   speed: number;
   text: string;
+  /**
+   * The requested delivery. It is sent, and enters the cache key, only when
+   * the service kind supports deliveries.
+   */
+  delivery?: string;
   usage: SpeechCacheUsage;
   signal?: AbortSignal;
 }
@@ -129,7 +177,7 @@ export function createApplicationSpeechCache(
 }
 
 export function createCachedSpeechSynthesis(dependencies: {
-  repository: Pick<ConnectionRepository, "getSpeechBackendConnection">;
+  repository: SpeechServiceRepository;
   cache: SpeechCache;
   synthesize?: CachedSpeechSynthesisRunner;
 }): CachedSpeechSynthesis {
@@ -137,30 +185,42 @@ export function createCachedSpeechSynthesis(dependencies: {
     dependencies.synthesize ?? ((input) => synthesizeSpeech(input));
   return {
     async synthesize(input) {
-      const connection = dependencies.repository.getSpeechBackendConnection();
-      if (!connection.baseUrl)
-        throw new Error("The Speaches connection needs a server address.");
+      const service = speakerSpeechService(
+        dependencies.repository,
+        input.serviceId,
+      );
+      const baseUrl = service.baseUrl;
+      if (!baseUrl)
+        throw new SpeechServiceUnavailableError(
+          "baseUrl",
+          `The speech service ${service.shortName} needs a server address.`,
+        );
+      const kind = service.backendId;
+      const instruct = sentDelivery(kind, input.delivery, undefined);
       return await dependencies.cache.getOrCreate(
         {
-          adapterId: SPEACHES_CACHE_ADAPTER_ID,
+          adapterId: speechCacheAdapterId(kind),
           adapterVersion: SPEACHES_CACHE_ADAPTER_VERSION,
-          serverIdentity: connection.baseUrl,
+          serverIdentity: baseUrl,
           modelId: input.modelId,
           voiceId: input.voiceId,
           speed: input.speed,
           text: input.text,
           responseFormat: "wav",
+          ...(instruct === undefined ? {} : { instruct }),
         },
         input.usage,
         async (normalizedText, signal) => {
           const result = await runSynthesis({
-            baseUrl: connection.baseUrl!,
+            kind,
+            baseUrl,
             modelId: input.modelId,
             voiceId: input.voiceId,
             speed: input.speed,
             text: normalizedText,
-            timeoutSeconds: connection.timeoutSeconds,
-            retryCount: connection.retryCount,
+            ...(instruct === undefined ? {} : { instruct }),
+            timeoutSeconds: service.timeoutSeconds,
+            retryCount: service.retryCount,
             signal,
           });
           return result.bytes;

@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LexiconEntry } from "@studynarrator/core";
+import { createHash } from "node:crypto";
 import type {
   ProjectDetail,
+  SpeechBackendConnection,
   SystemTimingConfiguration,
 } from "@studynarrator/shared-types";
 import {
@@ -20,7 +22,11 @@ import {
 const projectId = "00000000-0000-4000-8000-000000000001";
 const planId = "00000000-0000-4000-8000-000000000002";
 const timestamp = "2026-08-13T12:00:00.000Z";
-const connection = {
+const connection: SpeechBackendConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
+  backendId: "speaches",
   baseUrl: "http://127.0.0.1:8000",
   suppliedUrlForm: "root" as const,
   configured: true,
@@ -35,6 +41,18 @@ const connection = {
   createdAt: timestamp,
   updatedAt: timestamp,
 };
+const mlxService: SpeechBackendConnection = {
+  ...connection,
+  serviceId: "mlx-service",
+  shortName: "mlx",
+  position: 1,
+  backendId: "mlxAudio",
+  baseUrl: "http://127.0.0.1:9000",
+  defaultModelId: "qwen3-tts",
+  defaultVoiceId: "vivian",
+};
+const sha256 = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
 
 function project(): ProjectDetail {
   return {
@@ -106,21 +124,25 @@ function repository(current: {
   project: ProjectDetail;
   timing?: SystemTimingConfiguration;
   globalLexiconEntries?: LexiconEntry[];
+  services?: SpeechBackendConnection[];
 }): RenderPlanRepository {
+  const services = () => current.services ?? [connection, mlxService];
   return {
+    listSpeechServices: vi.fn(services),
+    getSpeechService: vi.fn((serviceId: string) => {
+      const service = services().find(
+        (candidate) => candidate.serviceId === serviceId,
+      );
+      if (!service) throw new Error("The speech service was not found.");
+      return service;
+    }),
     getProject: vi.fn(() => current.project),
     getSystemPacing: vi.fn(() => current.timing ?? timing()),
     listGlobalLexicon: vi.fn(
       () => current.globalLexiconEntries ?? defaultGlobalLexiconEntries,
     ),
     getIgnoredDiagnostics: vi.fn(() => []),
-    getSpeechBackendConnection: vi.fn(() => connection),
-    getVoiceCatalogOverrides: vi.fn(() => ({
-      schemaVersion: 1,
-      modelId: "model",
-      entries: [],
-    })),
-  } as unknown as RenderPlanRepository;
+  };
 }
 
 function cache(): SpeechCache {
@@ -158,8 +180,18 @@ describe("render plan computation", () => {
       mode: "preset",
       pauseId: "pause_long",
     });
-    expect(snapshot.connection.modelId).toBe("model");
-    expect(snapshot.connection.serverIdentityHash).toMatch(/^[a-f0-9]{64}$/u);
+    expect(snapshot.connection).toEqual({
+      modelId: "model",
+      serverIdentityHash: sha256(connection.baseUrl!),
+    });
+    expect(snapshot.services).toEqual([
+      {
+        serviceId: "speaches",
+        kind: "speaches",
+        modelId: "model",
+        serverIdentityHash: sha256(connection.baseUrl!),
+      },
+    ]);
     expect(plan.id).toBe(planId);
     expect(plan.snapshotHash).toBe(snapshot.snapshotHash);
     expect(plan.scriptHash).toBe(current.project.scriptHash);
@@ -413,5 +445,189 @@ describe("render plan computation", () => {
         (entry) => entry.type === "pause" && entry.pauseKind === "automatic",
       ),
     ).toEqual([]);
+  });
+  it("renders each speaker on its own service and sends a delivery only where supported", async () => {
+    // Arrange
+    const mixed = project();
+    mixed.scriptSource = [
+      "[speaker_teacher||calm] One.",
+      "[speaker_student||whispering] Two.",
+      "[speaker_student] Three.",
+    ].join("\n");
+    mixed.speakerMappings = mixed.speakerMappings.map((speaker) =>
+      speaker.speakerId === "student"
+        ? {
+            ...speaker,
+            voiceId: "vivian",
+            serviceId: mlxService.serviceId,
+            delivery: "nervous",
+          }
+        : { ...speaker, serviceId: null, delivery: "steady" },
+    );
+    const computer = createRenderPlanComputer({
+      repository: repository({ project: mixed }),
+      cache: cache(),
+      createId: () => planId,
+      now: () => new Date(timestamp),
+    });
+
+    // Act
+    const { snapshot, plan } = await computer.compute(projectId);
+
+    // Assert
+    const speech = plan.entries.filter((entry) => entry.type === "speech");
+    expect(
+      speech.map(({ serviceId, voiceId, delivery }) => ({
+        serviceId,
+        voiceId,
+        delivery,
+      })),
+    ).toEqual([
+      { serviceId: "speaches", voiceId: "voice-teacher", delivery: undefined },
+      { serviceId: "mlx-service", voiceId: "vivian", delivery: "whispering" },
+      { serviceId: "mlx-service", voiceId: "vivian", delivery: "nervous" },
+    ]);
+    expect(speech[0]).not.toHaveProperty("delivery");
+    expect(speech[0]?.chunks[0]?.cacheKey).toBe(
+      createSpeechCacheKey({
+        adapterId: SPEACHES_CACHE_ADAPTER_ID,
+        adapterVersion: SPEACHES_CACHE_ADAPTER_VERSION,
+        serverIdentity: connection.baseUrl!,
+        modelId: "model",
+        voiceId: "voice-teacher",
+        speed: 1,
+        text: "One.",
+        responseFormat: "wav",
+      }),
+    );
+    expect(speech[1]?.chunks[0]?.cacheKey).toBe(
+      createSpeechCacheKey({
+        adapterId: "mlx-audio-openai-compatible",
+        adapterVersion: SPEACHES_CACHE_ADAPTER_VERSION,
+        serverIdentity: mlxService.baseUrl!,
+        modelId: "qwen3-tts",
+        voiceId: "vivian",
+        speed: 1.1,
+        text: "Two.",
+        responseFormat: "wav",
+        instruct: "whispering",
+      }),
+    );
+    expect(snapshot.connection).toEqual({
+      modelId: "model",
+      serverIdentityHash: sha256(connection.baseUrl!),
+    });
+    expect(snapshot.services).toEqual([
+      {
+        serviceId: "speaches",
+        kind: "speaches",
+        modelId: "model",
+        serverIdentityHash: sha256(connection.baseUrl!),
+      },
+      {
+        serviceId: "mlx-service",
+        kind: "mlxAudio",
+        modelId: "qwen3-tts",
+        serverIdentityHash: sha256(mlxService.baseUrl!),
+      },
+    ]);
+  });
+
+  it("falls back to the first service in order for an unmapped speaker", async () => {
+    // Arrange
+    const reordered = project();
+    reordered.scriptSource = "[speaker_teacher] One.";
+    const computer = createRenderPlanComputer({
+      repository: repository({
+        project: reordered,
+        services: [
+          { ...mlxService, position: 0 },
+          { ...connection, position: 1 },
+        ],
+      }),
+      cache: cache(),
+      createId: () => planId,
+    });
+
+    // Act
+    const { snapshot, plan } = await computer.compute(projectId);
+
+    // Assert
+    expect(plan.entries[0]).toMatchObject({
+      type: "speech",
+      serviceId: "mlx-service",
+    });
+    expect(snapshot.connection.modelId).toBe("qwen3-tts");
+    expect(snapshot.services?.map(({ serviceId }) => serviceId)).toEqual([
+      "mlx-service",
+    ]);
+  });
+
+  it.each([
+    ["address", { baseUrl: null }, /mlx needs a server address/u],
+    [
+      "model",
+      { defaultModelId: null },
+      /speech model for the speech service mlx/u,
+    ],
+  ] as const)(
+    "names an unconfigured service without its %s or URL",
+    async (_case, patch, message) => {
+      // Arrange
+      const sentinel = "sentinel-render-secret-7f3a";
+      const configured = project();
+      configured.speakerMappings = configured.speakerMappings.map((speaker) =>
+        speaker.speakerId === "student"
+          ? { ...speaker, serviceId: mlxService.serviceId }
+          : speaker,
+      );
+      const broken = {
+        ...mlxService,
+        baseUrl: `http://${sentinel}.invalid:9000`,
+        ...patch,
+      };
+      const computer = createRenderPlanComputer({
+        repository: repository({
+          project: configured,
+          services: [connection, broken],
+        }),
+        cache: cache(),
+        createId: () => planId,
+      });
+
+      // Act
+      const failure = await computer
+        .compute(projectId)
+        .catch((e: unknown) => e);
+
+      // Assert
+      expect(failure).toMatchObject({ code: "RENDER_PLAN_CONFIGURATION" });
+      expect((failure as Error).message).toMatch(message);
+      expect(JSON.stringify(failure)).not.toContain(sentinel);
+      expect((failure as Error).message).not.toContain(sentinel);
+    },
+  );
+
+  it("reports a speaker whose service was removed as a configuration error", async () => {
+    // Arrange
+    const orphaned = project();
+    orphaned.speakerMappings = orphaned.speakerMappings.map((speaker) => ({
+      ...speaker,
+      serviceId: "removed-service",
+    }));
+    const computer = createRenderPlanComputer({
+      repository: repository({ project: orphaned }),
+      cache: cache(),
+      createId: () => planId,
+    });
+
+    // Act
+    const failure = (await computer
+      .compute(projectId)
+      .catch((error: unknown) => error)) as Error;
+
+    // Assert
+    expect(failure).toMatchObject({ code: "RENDER_PLAN_CONFIGURATION" });
+    expect(failure.message).toContain("no longer exists");
   });
 });

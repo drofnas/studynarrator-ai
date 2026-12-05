@@ -30,12 +30,18 @@ import {
   withProjectSnapshotHash,
   withRenderPlanHash,
 } from "@studynarrator/rendering";
-import type { ConnectionRepository } from "./connections.js";
 import type { PersistenceRepository } from "./persistence.js";
 import {
-  SPEACHES_CACHE_ADAPTER_ID,
   SPEACHES_CACHE_ADAPTER_VERSION,
-} from "./cachedSpeech.js";
+  SpeechServiceUnavailableError,
+  firstSpeechService,
+  requireConfiguredSpeechService,
+  sentDelivery,
+  speakerSpeechService,
+  speechCacheAdapterId,
+  type ConfiguredSpeechService,
+  type SpeechServiceRepository,
+} from "./speechServices.js";
 
 type RenderPlanServiceErrorCode =
   | "RENDER_PLAN_CONFIGURATION"
@@ -53,7 +59,7 @@ class RenderPlanServiceError extends Error {
 
 export interface RenderPlanRepository
   extends
-    ConnectionRepository,
+    SpeechServiceRepository,
     Pick<
       PersistenceRepository,
       | "getProject"
@@ -81,6 +87,11 @@ function sha256(value: string): string {
 
 function safeError(error: unknown): RenderPlanServiceError {
   if (error instanceof RenderPlanServiceError) return error;
+  if (error instanceof SpeechServiceUnavailableError)
+    return new RenderPlanServiceError(
+      "RENDER_PLAN_CONFIGURATION",
+      error.message,
+    );
   if (error instanceof Error && /ENOENT/u.test(error.message)) {
     return new RenderPlanServiceError(
       "RENDER_PLAN_STORAGE",
@@ -155,18 +166,26 @@ export function createRenderPlanComputer(dependencies: {
         }
         const project = dependencies.repository.getProject(projectId);
         const timing = dependencies.repository.getSystemPacing();
-        const connection = dependencies.repository.getSpeechBackendConnection();
-        if (!connection.baseUrl)
-          throw new RenderPlanServiceError(
-            "RENDER_PLAN_CONFIGURATION",
-            "The Speaches connection needs a server address.",
+        // The first service backs `snapshot.connection` and every speaker
+        // without a mapped service, so it must be usable.
+        const connection = requireConfiguredSpeechService(
+          firstSpeechService(dependencies.repository),
+        );
+        const servicesById = new Map<string, ConfiguredSpeechService>([
+          [connection.serviceId, connection],
+        ]);
+        const usedServiceIds = new Set<string>();
+        const serviceFor = (
+          serviceId: string | null | undefined,
+        ): ConfiguredSpeechService => {
+          const known = servicesById.get(serviceId ?? connection.serviceId);
+          if (known) return known;
+          const service = requireConfiguredSpeechService(
+            speakerSpeechService(dependencies.repository, serviceId),
           );
-        const modelId = connection.defaultModelId;
-        if (!modelId)
-          throw new RenderPlanServiceError(
-            "RENDER_PLAN_CONFIGURATION",
-            "Choose a speech model before rendering.",
-          );
+          servicesById.set(service.serviceId, service);
+          return service;
+        };
         const globalLexiconEntries =
           dependencies.repository.listGlobalLexicon();
         const ignoredDiagnostics =
@@ -195,29 +214,6 @@ export function createRenderPlanComputer(dependencies: {
           );
         }
         const capturedAt = now().toISOString();
-        const snapshot = withProjectSnapshotHash({
-          schemaVersion: PROJECT_SNAPSHOT_SCHEMA_VERSION,
-          capturedAt,
-          project,
-          timing,
-          globalLexiconEntries,
-          ignoredDiagnostics,
-          connection: {
-            modelId,
-            serverIdentityHash: sha256(connection.baseUrl),
-          },
-          versions: {
-            scriptGrammar: SCRIPT_GRAMMAR_VERSION,
-            cirSchema: CIR_SCHEMA_VERSION,
-            lexiconTransform: LEXICON_TRANSFORM_VERSION,
-            pacing: PARAGRAPH_PACING_VERSION,
-            speechCacheSchema: SPEECH_CACHE_SCHEMA_VERSION,
-            speechNormalization: SPEECH_NORMALIZATION_VERSION,
-            speechChunking: SPEECH_CHUNKING_VERSION,
-            speechAdapter: SPEACHES_CACHE_ADAPTER_VERSION,
-          },
-        });
-
         const entries: RenderPlanEntry[] = [];
         const silenceAssets = new Map<string, Uint8Array>();
         let previousSpeech: Extract<CirNode, { type: "speech" }> | undefined;
@@ -312,15 +308,23 @@ export function createRenderPlanComputer(dependencies: {
               "RENDER_PLAN_CONFIGURATION",
               `Speaker ${node.speakerId} needs a voice before rendering.`,
             );
+          const service = serviceFor(speaker.serviceId);
+          usedServiceIds.add(service.serviceId);
+          const delivery = sentDelivery(
+            service.backendId,
+            node.delivery,
+            speaker.delivery,
+          );
           const cache = await dependencies.cache.inspect({
-            adapterId: SPEACHES_CACHE_ADAPTER_ID,
+            adapterId: speechCacheAdapterId(service.backendId),
             adapterVersion: SPEACHES_CACHE_ADAPTER_VERSION,
-            serverIdentity: connection.baseUrl,
-            modelId,
+            serverIdentity: service.baseUrl,
+            modelId: service.defaultModelId,
             voiceId: speaker.voiceId,
             speed: speaker.speed,
             text: transformedSegment.ttsText,
             responseFormat: "wav",
+            ...(delivery === undefined ? {} : { instruct: delivery }),
           });
           entries.push({
             type: "speech",
@@ -329,7 +333,9 @@ export function createRenderPlanComputer(dependencies: {
             sectionTitle: activeSectionTitle,
             sourceRange: node.range,
             speakerId: node.speakerId,
+            serviceId: service.serviceId,
             voiceId: speaker.voiceId,
+            ...(delivery === undefined ? {} : { delivery }),
             speed: speaker.speed,
             gainDb: speaker.gainDb,
             originalText: node.rawText,
@@ -347,6 +353,38 @@ export function createRenderPlanComputer(dependencies: {
           previousSpeech = node;
           boundary = { explicit: false, paragraph: false, section: false };
         }
+
+        const snapshot = withProjectSnapshotHash({
+          schemaVersion: PROJECT_SNAPSHOT_SCHEMA_VERSION,
+          capturedAt,
+          project,
+          timing,
+          globalLexiconEntries,
+          ignoredDiagnostics,
+          connection: {
+            modelId: connection.defaultModelId,
+            serverIdentityHash: sha256(connection.baseUrl),
+          },
+          services: [...servicesById.values()]
+            .filter(({ serviceId }) => usedServiceIds.has(serviceId))
+            .sort((left, right) => left.position - right.position)
+            .map((service) => ({
+              serviceId: service.serviceId,
+              kind: service.backendId,
+              modelId: service.defaultModelId,
+              serverIdentityHash: sha256(service.baseUrl),
+            })),
+          versions: {
+            scriptGrammar: SCRIPT_GRAMMAR_VERSION,
+            cirSchema: CIR_SCHEMA_VERSION,
+            lexiconTransform: LEXICON_TRANSFORM_VERSION,
+            pacing: PARAGRAPH_PACING_VERSION,
+            speechCacheSchema: SPEECH_CACHE_SCHEMA_VERSION,
+            speechNormalization: SPEECH_NORMALIZATION_VERSION,
+            speechChunking: SPEECH_CHUNKING_VERSION,
+            speechAdapter: SPEACHES_CACHE_ADAPTER_VERSION,
+          },
+        });
 
         const planId = RenderPlanIdSchema.parse(createId());
         const speechEntries = entries.filter(

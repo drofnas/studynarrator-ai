@@ -58,6 +58,8 @@ type RenderStatfs = (path: string) => Promise<RenderFileSystemStats>;
 export type RenderRepository = Pick<
   StudyNarratorRepository,
   | "getSpeechBackendConnection"
+  | "listSpeechServices"
+  | "getSpeechService"
   | "createRenderJob"
   | "getRenderJob"
   | "listRenderJobs"

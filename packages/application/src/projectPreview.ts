@@ -17,6 +17,14 @@ import {
 } from "@studynarrator/shared-types";
 import { SpeachesSynthesisError } from "@studynarrator/speaches-adapter";
 import type { ConnectionRepository } from "./connections.js";
+import {
+  SpeechServiceUnavailableError,
+  requireConfiguredSpeechService,
+  sentDelivery,
+  speakerSpeechService,
+  type ConfiguredSpeechService,
+  type SpeechServiceRepository,
+} from "./speechServices.js";
 import type { PersistenceRepository } from "./persistence.js";
 import type { CachedSpeechSynthesis } from "./cachedSpeech.js";
 import { BUNDLED_VOICE_CATALOGS } from "./kokoroCatalog.js";
@@ -41,7 +49,8 @@ class ProjectPreviewServiceError extends Error {
 
 export interface ProjectPreviewRepository
   extends
-    ConnectionRepository,
+    Pick<ConnectionRepository, "getVoiceCatalogOverrides">,
+    SpeechServiceRepository,
     Pick<PersistenceRepository, "getProject" | "listGlobalLexicon"> {}
 
 interface PreviewProjection {
@@ -56,8 +65,18 @@ interface PreviewProjection {
   transformedText: string;
 }
 
+interface PreviewSynthesis {
+  service: ConfiguredSpeechService;
+  delivery: string | undefined;
+}
+
 function safePreviewError(error: unknown): ProjectPreviewServiceError {
   if (error instanceof ProjectPreviewServiceError) return error;
+  if (error instanceof SpeechServiceUnavailableError)
+    return new ProjectPreviewServiceError(
+      "PROJECT_PREVIEW_CONFIGURATION",
+      error.message,
+    );
   if (error instanceof SpeachesSynthesisError) {
     switch (error.code) {
       case "aborted":
@@ -120,25 +139,27 @@ function entries(
   return [...repository.listGlobalLexicon(), ...project.lexiconEntries];
 }
 
-function projectConnection(
-  project: ProjectDetail,
+/** The speaker's service (the first when unmapped) and the delivery sent. */
+function previewSynthesis(
   repository: ProjectPreviewRepository,
-) {
-  const connection = repository.getSpeechBackendConnection();
-  const modelId = connection.defaultModelId;
-  if (!modelId)
-    throw new ProjectPreviewServiceError(
-      "PROJECT_PREVIEW_CONFIGURATION",
-      "Choose a speech model before previewing.",
-    );
-  return { connection, modelId };
+  mapping: ProjectDetail["speakerMappings"][number] | undefined,
+  nodeDelivery: string | undefined,
+): PreviewSynthesis {
+  const service = requireConfiguredSpeechService(
+    speakerSpeechService(repository, mapping?.serviceId),
+  );
+  return {
+    service,
+    delivery: sentDelivery(service.backendId, nodeDelivery, mapping?.delivery),
+  };
 }
 
 function segmentProjection(
   project: ProjectDetail,
   input: Extract<ProjectPreviewInput, { mode: "segment" }>,
   lexicon: LexiconEntry[],
-): PreviewProjection {
+  repository: ProjectPreviewRepository,
+): PreviewProjection & PreviewSynthesis {
   const parsed = parseScript({ source: project.scriptSource });
   if (parsed.errors.length > 0)
     throw new ProjectPreviewServiceError(
@@ -174,6 +195,7 @@ function segmentProjection(
       `Speaker ${node.speakerId} needs a voice before previewing.`,
     );
   return {
+    ...previewSynthesis(repository, speaker, node.delivery),
     mode: input.mode,
     nodeOrdinal: node.ordinal,
     sourceRange: node.range,
@@ -190,8 +212,8 @@ function pronunciationProjection(
   project: ProjectDetail,
   input: Extract<ProjectPreviewInput, { mode: "pronunciation" }>,
   lexicon: LexiconEntry[],
-  defaultVoiceId: string | null,
-): PreviewProjection {
+  repository: ProjectPreviewRepository,
+): PreviewProjection & PreviewSynthesis {
   const speakerId = input.speakerId ?? "narrator";
   const parsed = parseScript({
     source: input.text,
@@ -219,14 +241,17 @@ function pronunciationProjection(
   const configured = project.speakerMappings.find(
     (candidate) => candidate.speakerId === speakerId,
   );
+  const synthesis = previewSynthesis(repository, configured, undefined);
   const voiceId =
-    configured?.voiceId ?? (speakerId === "narrator" ? defaultVoiceId : null);
+    configured?.voiceId ??
+    (speakerId === "narrator" ? synthesis.service.defaultVoiceId : null);
   if (!voiceId)
     throw new ProjectPreviewServiceError(
       "PROJECT_PREVIEW_CONFIGURATION",
       `Speaker ${speakerId} needs a voice before previewing.`,
     );
   return {
+    ...synthesis,
     mode: input.mode,
     nodeOrdinal: null,
     sourceRange: null,
@@ -253,25 +278,29 @@ export function createProjectPreviewService(dependencies: {
         const projectId = ProjectIdSchema.parse(projectIdValue);
         const input = ProjectPreviewInputSchema.parse(inputValue);
         const project = dependencies.repository.getProject(projectId);
-        const { connection, modelId } = projectConnection(
-          project,
-          dependencies.repository,
-        );
         const lexicon = entries(dependencies.repository, project);
-        const projection =
+        const { service, delivery, ...projection } =
           input.mode === "segment"
-            ? segmentProjection(project, input, lexicon)
+            ? segmentProjection(
+                project,
+                input,
+                lexicon,
+                dependencies.repository,
+              )
             : pronunciationProjection(
                 project,
                 input,
                 lexicon,
-                connection.defaultVoiceId,
+                dependencies.repository,
               );
+        const modelId = service.defaultModelId;
         const cached = await dependencies.speech.synthesize({
+          serviceId: service.serviceId,
           modelId,
           voiceId: projection.voiceId,
           speed: projection.speed,
           text: projection.transformedText,
+          ...(delivery === undefined ? {} : { delivery }),
           usage: { projectId },
           ...(signal === undefined ? {} : { signal }),
         });
