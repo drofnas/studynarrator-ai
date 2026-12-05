@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   diagnoseSpeaches,
   discoverSpeachesSpeechCatalog,
+  synthesizeSpeech,
 } from "@studynarrator/speaches-adapter";
 import {
+  FAKE_MLX_AUDIO_MODEL_ID,
   FAKE_SPEACHES_MODEL_ID,
   FAKE_SPEACHES_SECONDARY_MODEL_ID,
   FAKE_SPEACHES_SECONDARY_VOICE_ID,
@@ -29,6 +31,70 @@ async function diagnose(baseUrl: string, timeoutSeconds = 2) {
     timeoutSeconds,
   });
 }
+
+describe("fake MLX Audio dialect", () => {
+  it("serves loaded models, a root health response, and instructed speech", async () => {
+    current = await startFakeSpeachesServer({ dialect: "mlxAudio" });
+    const catalog = await discoverSpeachesSpeechCatalog({
+      kind: "mlxAudio",
+      baseUrl: current.baseUrl,
+      timeoutSeconds: 2,
+      retryCount: 0,
+    });
+    expect(
+      catalog.models
+        .find(({ modelId }) => modelId === FAKE_MLX_AUDIO_MODEL_ID)
+        ?.voices.map(({ voiceId }) => voiceId),
+    ).toContain("vivian");
+
+    const output = await diagnoseSpeaches({
+      kind: "mlxAudio",
+      baseUrl: current.baseUrl,
+      modelId: FAKE_MLX_AUDIO_MODEL_ID,
+      voiceId: "vivian",
+      timeoutSeconds: 2,
+    });
+    expect(output.summary.overall).toBe("connected");
+
+    const speech = await synthesizeSpeech({
+      kind: "mlxAudio",
+      baseUrl: current.baseUrl,
+      modelId: FAKE_MLX_AUDIO_MODEL_ID,
+      voiceId: "vivian",
+      speed: 1,
+      text: "Hello there.",
+      instruct: "nervous, whispering",
+      timeoutSeconds: 2,
+      retryCount: 0,
+    });
+    expect(speech.mimeType).toBe("audio/wav");
+
+    const state = current.getState();
+    expect(state.dialect).toBe("mlxAudio");
+    expect(state.counters["/"]).toBe(1);
+    expect(state.counters["/health"]).toBeUndefined();
+    expect(state.requests.at(-1)).toMatchObject({
+      path: "/v1/audio/speech",
+      model: FAKE_MLX_AUDIO_MODEL_ID,
+      voice: "vivian",
+      instruct: "nervous, whispering",
+    });
+  });
+
+  it("does not serve the Speaches-only catalog routes", async () => {
+    current = await startFakeSpeachesServer({ dialect: "mlxAudio" });
+    expect((await fetch(`${current.baseUrl}/health`)).status).toBe(404);
+    expect((await fetch(`${current.baseUrl}/v1/audio/models`)).status).toBe(
+      404,
+    );
+    const speaches = await startFakeSpeachesServer();
+    try {
+      expect((await fetch(`${speaches.baseUrl}/`)).status).toBe(404);
+    } finally {
+      await speaches.close();
+    }
+  });
+});
 
 describe("fake Speaches diagnostic scenarios", () => {
   it("can bind on all interfaces for Docker host-gateway acceptance", async () => {
@@ -121,6 +187,7 @@ describe("fake Speaches diagnostic scenarios", () => {
         [
           "inputHash",
           "inputLength",
+          "instruct",
           "method",
           "model",
           "path",

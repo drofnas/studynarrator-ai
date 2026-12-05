@@ -13,6 +13,7 @@ import {
   SpeechServiceReorderInputSchema,
   SpeechServiceUpdateInputSchema,
   VoiceCatalogSchema,
+  SPEECH_SERVICE_KIND_LABELS,
   type ConnectionSetupState,
   type ConnectionTestSummary,
   type RedactedConnectionDiagnostics,
@@ -22,6 +23,7 @@ import {
   type SpeechCatalog,
   type SpeechServiceClient,
   type SpeechServiceCreateInput,
+  type SpeechServiceKind,
   type SpeechServiceReorderInput,
   type SpeechServiceUpdateInput,
   type VoiceCatalog,
@@ -108,8 +110,12 @@ export class ConnectionCatalogError extends Error {
   }
 }
 
-function safeCatalogError(error: unknown): ConnectionCatalogError {
+function safeCatalogError(
+  error: unknown,
+  kind: SpeechServiceKind,
+): ConnectionCatalogError {
   if (error instanceof ConnectionCatalogError) return error;
+  const label = SPEECH_SERVICE_KIND_LABELS[kind];
   if (error instanceof SpeachesCatalogError) {
     switch (error.code) {
       case "aborted":
@@ -120,22 +126,22 @@ function safeCatalogError(error: unknown): ConnectionCatalogError {
       case "authenticationRequired":
         return new ConnectionCatalogError(
           "CONNECTION_CATALOG_AUTHENTICATION",
-          "This Speaches server requires authentication, which StudyNarrator AI does not support.",
+          `This ${label} server requires authentication, which StudyNarrator AI does not support.`,
         );
       case "configurationError":
         return new ConnectionCatalogError(
           "CONNECTION_CATALOG_CONFIGURATION",
-          "Enter a valid HTTP(S) Speaches address.",
+          `Enter a valid HTTP(S) ${label} address.`,
         );
       case "invalidResponse":
         return new ConnectionCatalogError(
           "CONNECTION_CATALOG_INVALID_RESPONSE",
-          "Speaches returned invalid speech-model metadata.",
+          `${label} returned invalid speech-model metadata.`,
         );
       case "unavailable":
         return new ConnectionCatalogError(
           "CONNECTION_CATALOG_UNAVAILABLE",
-          "The Speaches server is unavailable. Check its address and try again.",
+          `The ${label} server is unavailable. Check its address and try again.`,
         );
     }
   }
@@ -296,8 +302,10 @@ export function createConnectionService(dependencies: {
       return summary;
     },
     async discoverSpeechCatalog(inputValue, signal) {
+      let kind: SpeechServiceKind = "speaches";
       try {
         const input = SpeechCatalogDiscoveryInputSchema.parse(inputValue);
+        kind = input.kind;
         const normalized = normalizeSpeachesUrl(input.baseUrl);
         const catalog = SpeechCatalogSchema.parse(
           await discoverCatalog({
@@ -311,11 +319,11 @@ export function createConnectionService(dependencies: {
         if (catalog.models.length === 0)
           throw new ConnectionCatalogError(
             "CONNECTION_CATALOG_EMPTY",
-            "This Speaches server did not report any speech models.",
+            `This ${SPEECH_SERVICE_KIND_LABELS[kind]} server did not report any speech models.`,
           );
         return catalog;
       } catch (error) {
-        throw safeCatalogError(error);
+        throw safeCatalogError(error, kind);
       }
     },
     exportDiagnostics(): Promise<RedactedConnectionDiagnostics> {

@@ -11,6 +11,7 @@ import {
   type VoiceCatalog,
   type VoiceCatalogAuthoring,
 } from "@studynarrator/shared-types";
+import { SpeachesCatalogError } from "@studynarrator/speaches-adapter";
 import {
   ConnectionCatalogError,
   classifyEndpoint,
@@ -283,6 +284,41 @@ describe("connection service", () => {
       onboardingCompletedAt: timestamp,
     });
     expect(ConnectionCatalogError).toBeDefined();
+  });
+
+  it("names the service kind in catalog discovery errors", async () => {
+    const repository = new MemoryRepository();
+    const empty = service(
+      repository,
+      vi.fn(async () => ({ schemaVersion: 1 as const, models: [] })),
+    );
+    await expect(
+      empty.discoverSpeechCatalog({
+        kind: "mlxAudio",
+        baseUrl: "http://127.0.0.1:8000",
+      }),
+    ).rejects.toThrow(
+      "This MLX Audio server did not report any speech models.",
+    );
+    const unavailable = service(
+      repository,
+      vi.fn(async () => {
+        throw new SpeachesCatalogError("unavailable", "upstream detail", true);
+      }),
+    );
+    await expect(
+      unavailable.discoverSpeechCatalog({
+        kind: "mlxAudio",
+        baseUrl: "http://127.0.0.1:8000",
+      }),
+    ).rejects.toThrow(
+      "The MLX Audio server is unavailable. Check its address and try again.",
+    );
+    await expect(
+      unavailable.discoverSpeechCatalog({ baseUrl: "http://127.0.0.1:8000" }),
+    ).rejects.toThrow(
+      "The Speaches server is unavailable. Check its address and try again.",
+    );
   });
 
   it("normalizes URLs and emits redacted diagnostics", async () => {
