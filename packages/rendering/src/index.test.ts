@@ -89,6 +89,26 @@ describe("speech cache keys", () => {
     );
   });
 
+  it("keeps the pre-delivery key byte-identical when no instruction is sent", () => {
+    // Pinned from the key format before delivery instructions existed, so
+    // existing cache entries stay addressable.
+    const preDeliveryKey =
+      "4622178ccd5ac99d969fe8ad8d128b3a716d32f170f26d59364a2efdbca49b13";
+    expect(createSpeechCacheKey(input)).toBe(preDeliveryKey);
+    expect(createSpeechCacheKey({ ...input, instruct: "  " })).toBe(
+      preDeliveryKey,
+    );
+  });
+
+  it("changes when a delivery instruction is sent and normalizes its whitespace", () => {
+    const calm = createSpeechCacheKey({ ...input, instruct: "calm" });
+    expect(calm).not.toBe(createSpeechCacheKey(input));
+    expect(createSpeechCacheKey({ ...input, instruct: " calm " })).toBe(calm);
+    expect(createSpeechCacheKey({ ...input, instruct: "nervous" })).not.toBe(
+      calm,
+    );
+  });
+
   it("does not accept unrelated pause, gain, retry, or output settings", () => {
     const withUnrelated = {
       ...input,
@@ -139,6 +159,35 @@ describe("content-addressed speech cache", () => {
       sessionMisses: 1,
       sessionWrites: 1,
     });
+  });
+
+  it("stores instructed audio as a separate entry with only an instruction hash", async () => {
+    const { cache, rootDirectory } = await fixture();
+    const synthesize = vi.fn(async () => Uint8Array.from([82, 73, 70, 70]));
+    const plain = await cache.getOrCreate(input, {}, synthesize);
+    const instructed = await cache.getOrCreate(
+      { ...input, instruct: "whispering" },
+      {},
+      synthesize,
+    );
+    const again = await cache.getOrCreate(
+      { ...input, instruct: "whispering" },
+      {},
+      synthesize,
+    );
+    expect(instructed.key).not.toBe(plain.key);
+    expect(again).toMatchObject({ key: instructed.key, status: "hit" });
+    expect(synthesize).toHaveBeenCalledTimes(2);
+    expect(plain.metadata).not.toHaveProperty("instructHash");
+    const raw = await readFile(
+      join(rootDirectory, instructed.key.slice(0, 2), `${instructed.key}.json`),
+      "utf8",
+    );
+    expect(raw).not.toContain("whispering");
+    expect(JSON.parse(raw)).toHaveProperty(
+      "instructHash",
+      expect.stringMatching(/^[a-f0-9]{64}$/u),
+    );
   });
 
   it("predicts hits without changing usage metadata or hit counters", async () => {
