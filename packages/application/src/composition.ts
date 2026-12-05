@@ -8,6 +8,7 @@ import {
   type ScratchpadClient,
   type SpeechBackendConnectionClient,
   type SpeechCacheClient,
+  type SpeechServiceClient,
   type VoiceCatalogClient,
 } from "@studynarrator/shared-types";
 import {
@@ -49,6 +50,7 @@ import {
   createScratchpadService,
   createScriptGenerationService,
   createSpeechCacheService,
+  createSpeechServiceService,
   createSystemService,
   createUnavailablePersistenceService,
   createVoiceCatalogService,
@@ -75,7 +77,7 @@ export interface StudyNarratorRuntimeDescriptor {
 
 /**
  * The service graph both clients boot from, in its healthy or degraded form.
- * The healthy-only services (connection, voiceCatalog, scratchpad,
+ * The healthy-only services (connection, speechServices, voiceCatalog, scratchpad,
  * projectPreview, renders, scriptGeneration) are undefined whenever
  * persistence could not open; speechCache is always present.
  */
@@ -83,6 +85,7 @@ export interface StudyNarratorServices {
   service: SystemService;
   persistence: PersistenceClient;
   connection: SpeechBackendConnectionClient | undefined;
+  speechServices: SpeechServiceClient | undefined;
   voiceCatalog: VoiceCatalogClient | undefined;
   scratchpad: ScratchpadClient | undefined;
   projectPreview: ProjectPreviewClient | undefined;
@@ -150,6 +153,7 @@ export async function createStudyNarratorServices(options: {
   let persistence: PersistenceClient;
   let repository: DiagnosticRepository;
   let connection: SpeechBackendConnectionClient | undefined;
+  let speechServices: SpeechServiceClient | undefined;
   let voiceCatalog: VoiceCatalogClient | undefined;
   let scratchpad: ScratchpadClient | undefined;
   let projectPreview: ProjectPreviewClient | undefined;
@@ -233,6 +237,10 @@ export async function createStudyNarratorServices(options: {
       electronVersion: descriptor.electronVersion,
     };
     connection = createConnectionService({
+      repository: openedRepository,
+      context,
+    });
+    speechServices = createSpeechServiceService({
       repository: openedRepository,
       context,
     });
@@ -385,6 +393,7 @@ export async function createStudyNarratorServices(options: {
     service,
     persistence,
     connection,
+    speechServices,
     voiceCatalog,
     scratchpad,
     projectPreview,

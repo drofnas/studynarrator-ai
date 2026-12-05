@@ -8,6 +8,10 @@ import {
   SpeechCatalogDiscoveryInputSchema,
   SpeechBackendConnectionAuthoringSchema,
   SpeechCatalogSchema,
+  SpeechServiceCreateInputSchema,
+  SpeechServiceIdSchema,
+  SpeechServiceReorderInputSchema,
+  SpeechServiceUpdateInputSchema,
   VoiceCatalogSchema,
   type ConnectionSetupState,
   type ConnectionTestSummary,
@@ -16,6 +20,10 @@ import {
   type SpeechBackendConnectionAuthoring,
   type SpeechBackendConnectionClient,
   type SpeechCatalog,
+  type SpeechServiceClient,
+  type SpeechServiceCreateInput,
+  type SpeechServiceReorderInput,
+  type SpeechServiceUpdateInput,
   type VoiceCatalog,
   type VoiceCatalogAuthoring,
   type VoiceCatalogClient,
@@ -40,6 +48,29 @@ export interface ConnectionRepository {
   completeConnectionOnboarding(): { onboardingCompletedAt: string | null };
   getVoiceCatalogOverrides(modelId: string): VoiceCatalog;
   replaceVoiceCatalogOverrides(input: VoiceCatalogAuthoring): VoiceCatalog;
+}
+
+/** Ordered speech-service management. See ADR 0003. */
+export interface SpeechServiceManagementRepository {
+  listSpeechServices(): SpeechBackendConnection[];
+  getSpeechService(serviceId: string): SpeechBackendConnection;
+  createSpeechService(
+    input: SpeechServiceCreateInput,
+    suppliedUrlForm: "root" | "v1" | "unconfigured",
+  ): SpeechBackendConnection;
+  replaceSpeechService(
+    serviceId: string,
+    input: SpeechServiceUpdateInput,
+    suppliedUrlForm: "root" | "v1" | "unconfigured",
+  ): SpeechBackendConnection;
+  deleteSpeechService(serviceId: string): SpeechBackendConnection[];
+  reorderSpeechServices(
+    input: SpeechServiceReorderInput,
+  ): SpeechBackendConnection[];
+  recordSpeechServiceTest(
+    serviceId: string,
+    summary: ConnectionTestSummary,
+  ): SpeechBackendConnection;
 }
 
 interface ConnectionRuntimeContext {
@@ -195,6 +226,44 @@ function requestCounts(summary: ConnectionTestSummary) {
   };
 }
 
+function redactedDiagnostics(
+  connection: SpeechBackendConnection,
+  context: ConnectionRuntimeContext,
+): RedactedConnectionDiagnostics {
+  if (!connection.lastTestSummary)
+    throw new ConnectionConfigurationError(
+      "Test this connection before exporting diagnostics.",
+    );
+  return RedactedConnectionDiagnosticsSchema.parse({
+    schemaVersion: CONNECTION_DIAGNOSTIC_SCHEMA_VERSION,
+    applicationVersion: APPLICATION_VERSION,
+    runtimeVersions: {
+      node: context.nodeVersion,
+      electron: context.electronVersion,
+    },
+    endpointClass: classifyEndpoint(connection.baseUrl),
+    suppliedUrlForm: connection.suppliedUrlForm,
+    modelId: connection.defaultModelId,
+    voiceId: connection.defaultVoiceId,
+    requestCounts: requestCounts(connection.lastTestSummary),
+    result: connection.lastTestSummary,
+  });
+}
+
+async function runConnectionTest(
+  diagnose: ConnectionDiagnosticRunner,
+  connection: SpeechBackendConnection,
+): Promise<ConnectionTestSummary> {
+  const diagnostic = await diagnose({
+    kind: connection.backendId,
+    baseUrl: connection.baseUrl ?? "",
+    modelId: connection.defaultModelId,
+    voiceId: connection.defaultVoiceId,
+    timeoutSeconds: connection.timeoutSeconds,
+  });
+  return ConnectionTestSummarySchema.parse(diagnostic.summary);
+}
+
 export function createConnectionService(dependencies: {
   repository: ConnectionRepository;
   context: ConnectionRuntimeContext;
@@ -219,14 +288,10 @@ export function createConnectionService(dependencies: {
       });
     },
     async test() {
-      const connection = dependencies.repository.getSpeechBackendConnection();
-      const diagnostic = await diagnose({
-        baseUrl: connection.baseUrl ?? "",
-        modelId: connection.defaultModelId,
-        voiceId: connection.defaultVoiceId,
-        timeoutSeconds: connection.timeoutSeconds,
-      });
-      const summary = ConnectionTestSummarySchema.parse(diagnostic.summary);
+      const summary = await runConnectionTest(
+        diagnose,
+        dependencies.repository.getSpeechBackendConnection(),
+      );
       dependencies.repository.recordConnectionTest(summary);
       return summary;
     },
@@ -236,6 +301,7 @@ export function createConnectionService(dependencies: {
         const normalized = normalizeSpeachesUrl(input.baseUrl);
         const catalog = SpeechCatalogSchema.parse(
           await discoverCatalog({
+            kind: input.kind,
             baseUrl: normalized.rootUrl,
             timeoutSeconds: input.timeoutSeconds,
             retryCount: input.retryCount,
@@ -253,27 +319,12 @@ export function createConnectionService(dependencies: {
       }
     },
     exportDiagnostics(): Promise<RedactedConnectionDiagnostics> {
-      return Promise.resolve().then(() => {
-        const connection = dependencies.repository.getSpeechBackendConnection();
-        if (!connection.lastTestSummary)
-          throw new ConnectionConfigurationError(
-            "Test this connection before exporting diagnostics.",
-          );
-        return RedactedConnectionDiagnosticsSchema.parse({
-          schemaVersion: CONNECTION_DIAGNOSTIC_SCHEMA_VERSION,
-          applicationVersion: APPLICATION_VERSION,
-          runtimeVersions: {
-            node: dependencies.context.nodeVersion,
-            electron: dependencies.context.electronVersion,
-          },
-          endpointClass: classifyEndpoint(connection.baseUrl),
-          suppliedUrlForm: connection.suppliedUrlForm,
-          modelId: connection.defaultModelId,
-          voiceId: connection.defaultVoiceId,
-          requestCounts: requestCounts(connection.lastTestSummary),
-          result: connection.lastTestSummary,
-        });
-      });
+      return Promise.resolve().then(() =>
+        redactedDiagnostics(
+          dependencies.repository.getSpeechBackendConnection(),
+          dependencies.context,
+        ),
+      );
     },
     getSetupState: () =>
       Promise.resolve(
@@ -286,6 +337,76 @@ export function createConnectionService(dependencies: {
       return Promise.resolve(
         setupState(
           dependencies.repository.completeConnectionOnboarding(),
+          dependencies.context,
+        ),
+      );
+    },
+  };
+}
+
+/**
+ * Manages the ordered list of speech services (ADR 0003). Persistence
+ * not-found and conflict errors (unknown service, duplicate short name,
+ * removing the last service, incomplete reorder) propagate with their stable
+ * PERSISTENCE_NOT_FOUND / PERSISTENCE_CONFLICT codes for the boundaries.
+ */
+export function createSpeechServiceService(dependencies: {
+  repository: SpeechServiceManagementRepository;
+  context: ConnectionRuntimeContext;
+  diagnose?: ConnectionDiagnosticRunner;
+}): SpeechServiceClient {
+  const diagnose =
+    dependencies.diagnose ?? ((input) => diagnoseSpeaches(input));
+  const { repository } = dependencies;
+  const serviceIdOf = (value: string) => SpeechServiceIdSchema.parse(value);
+  return {
+    list: () => Promise.resolve().then(() => repository.listSpeechServices()),
+    create(inputValue) {
+      return Promise.resolve().then(() => {
+        const { kind, shortName, ...authoring } =
+          SpeechServiceCreateInputSchema.parse(inputValue);
+        const normalized = normalizeAuthoring(authoring);
+        return repository.createSpeechService(
+          { ...normalized.connection, kind, shortName },
+          normalized.suppliedUrlForm,
+        );
+      });
+    },
+    update(serviceIdValue, inputValue) {
+      return Promise.resolve().then(() => {
+        const serviceId = serviceIdOf(serviceIdValue);
+        const { shortName, ...authoring } =
+          SpeechServiceUpdateInputSchema.parse(inputValue);
+        const normalized = normalizeAuthoring(authoring);
+        return repository.replaceSpeechService(
+          serviceId,
+          { ...normalized.connection, shortName },
+          normalized.suppliedUrlForm,
+        );
+      });
+    },
+    remove(serviceIdValue) {
+      return Promise.resolve().then(() =>
+        repository.deleteSpeechService(serviceIdOf(serviceIdValue)),
+      );
+    },
+    reorder(inputValue) {
+      return Promise.resolve().then(() =>
+        repository.reorderSpeechServices(
+          SpeechServiceReorderInputSchema.parse(inputValue),
+        ),
+      );
+    },
+    async test(serviceIdValue) {
+      const service = repository.getSpeechService(serviceIdOf(serviceIdValue));
+      const summary = await runConnectionTest(diagnose, service);
+      repository.recordSpeechServiceTest(service.serviceId, summary);
+      return summary;
+    },
+    exportDiagnostics(serviceIdValue) {
+      return Promise.resolve().then(() =>
+        redactedDiagnostics(
+          repository.getSpeechService(serviceIdOf(serviceIdValue)),
           dependencies.context,
         ),
       );
