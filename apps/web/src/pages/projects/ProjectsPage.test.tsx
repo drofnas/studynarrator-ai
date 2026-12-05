@@ -117,6 +117,9 @@ const globalCatalog: VoiceCatalog = {
 };
 
 const estimateConnection: SpeechBackendConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
   backendId: "speaches",
   baseUrl: "http://127.0.0.1:8000",
   suppliedUrlForm: "root",
@@ -496,6 +499,9 @@ function renderPage(
   } = {},
 ) {
   const connection = options.connection ?? {
+    serviceId: "speaches",
+    shortName: "speaches",
+    position: 0,
     backendId: "speaches" as const,
     baseUrl: null,
     suppliedUrlForm: "unconfigured" as const,
@@ -1348,6 +1354,9 @@ describe("Projects workbench", () => {
       availableVoiceIds: ["af_heart"],
     };
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",
@@ -1466,6 +1475,9 @@ describe("Projects workbench", () => {
 
   it("filters voices by model from one session discovery and appends unknown supported voices", async () => {
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",
@@ -1605,6 +1617,9 @@ describe("Projects workbench", () => {
 
   it("preserves the saved voice on discovery failure and retries without a synthesis request", async () => {
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",
@@ -2341,6 +2356,9 @@ describe("Projects workbench", () => {
     const { source } = installAudioContext();
     const { client, analyze, replace } = fixture(project);
     const connection: SpeechBackendConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root",

@@ -14,6 +14,12 @@ export const SUPPORTED_PAUSE_IDS = [
 
 export const SpeakerIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/u);
 export const PauseIdSchema = z.string().regex(/^pause_[A-Za-z0-9_-]*$/u);
+/** Mirrors the core grammar's delivery rule (ADR 0003). */
+export const SpeakerDeliverySchema = z
+  .string()
+  .min(1)
+  .max(500)
+  .regex(/^[^\s|[\]{}\p{Cc}](?:[^|[\]{}\p{Cc}]*[^\s|[\]{}\p{Cc}])?$/u);
 export const SupportedPauseIdSchema = z.enum(SUPPORTED_PAUSE_IDS);
 
 export const IgnoredDiagnosticSchema = z

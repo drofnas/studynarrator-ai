@@ -38,6 +38,9 @@ const summary: ConnectionTestSummary = {
   availableVoiceIds: ["voice"],
 };
 const connection: SpeechBackendConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
   backendId: "speaches",
   baseUrl: "http://127.0.0.1:8000",
   suppliedUrlForm: "root",

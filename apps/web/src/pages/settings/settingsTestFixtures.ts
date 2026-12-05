@@ -63,6 +63,9 @@ export const scratchpadClient = {
 } satisfies ScratchpadClient;
 
 export const savedConnection = {
+  serviceId: "speaches",
+  shortName: "speaches",
+  position: 0,
   backendId: "speaches" as const,
   baseUrl: "https://speech.example.test",
   suppliedUrlForm: "root" as const,

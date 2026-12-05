@@ -7,6 +7,16 @@ export const CONNECTION_DIAGNOSTIC_SCHEMA_VERSION = 1;
 const CONNECTION_DEFAULT_TIMEOUT_SECONDS = 120;
 const CONNECTION_DEFAULT_RETRY_COUNT = 2;
 
+export const SPEECH_SERVICE_CHANNELS = Object.freeze({
+  list: "speech-service.list",
+  create: "speech-service.create",
+  update: "speech-service.update",
+  remove: "speech-service.remove",
+  reorder: "speech-service.reorder",
+  test: "speech-service.test",
+  exportDiagnostics: "speech-service.export-diagnostics",
+} as const);
+
 export const CONNECTION_CHANNELS = Object.freeze({
   get: "connection.get",
   update: "connection.update",
@@ -31,6 +41,20 @@ export const SPEECH_SERVICE_KIND_SUPPORTS_DELIVERY = Object.freeze({
   speaches: false,
   mlxAudio: true,
 } as const satisfies Record<SpeechServiceKind, boolean>);
+
+/** Stable service identifier. The service migrated from the single connection is `speaches`. */
+export const SpeechServiceIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u);
+/** The name a script uses to pick a service: `[speaker_a|mlx:ryan]`. */
+export const SpeechServiceShortNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    /^[a-z0-9][a-z0-9_-]{0,31}$/u,
+    "Use 1-32 lowercase letters, numbers, underscores, or hyphens, starting with a letter or number.",
+  );
 
 const ConnectionTestOverallSchema = z.enum([
   "connected",
@@ -109,6 +133,7 @@ export type SpeechBackendConnectionAuthoring = z.input<
 
 export const SpeechCatalogDiscoveryInputSchema = z
   .object({
+    kind: SpeechServiceKindSchema.default("speaches"),
     baseUrl: z.url({ protocol: /^https?$/u }),
     timeoutSeconds: z
       .number()
@@ -128,9 +153,16 @@ export type SpeechCatalogDiscoveryInput = z.input<
   typeof SpeechCatalogDiscoveryInputSchema
 >;
 
+/**
+ * A configured speech service. The legacy `connection.*` operations act on
+ * the first service in order. `backendId` is the service kind.
+ */
 export const SpeechBackendConnectionSchema = z
   .object({
-    backendId: z.literal("speaches"),
+    serviceId: SpeechServiceIdSchema,
+    shortName: SpeechServiceShortNameSchema,
+    position: z.number().int().nonnegative(),
+    backendId: SpeechServiceKindSchema,
     baseUrl: z.url({ protocol: /^https?$/u }).nullable(),
     suppliedUrlForm: z.enum(["root", "v1", "unconfigured"]),
     configured: z.boolean(),
@@ -149,6 +181,57 @@ export const SpeechBackendConnectionSchema = z
 export type SpeechBackendConnection = z.infer<
   typeof SpeechBackendConnectionSchema
 >;
+
+export const SpeechServiceCollectionSchema = z
+  .array(SpeechBackendConnectionSchema)
+  .min(1)
+  .max(50);
+
+export const SpeechServiceCreateInputSchema =
+  SpeechBackendConnectionAuthoringSchema.extend({
+    kind: SpeechServiceKindSchema,
+    shortName: SpeechServiceShortNameSchema,
+  }).strict();
+export type SpeechServiceCreateInput = z.input<
+  typeof SpeechServiceCreateInputSchema
+>;
+
+export const SpeechServiceUpdateInputSchema =
+  SpeechBackendConnectionAuthoringSchema.extend({
+    shortName: SpeechServiceShortNameSchema,
+  }).strict();
+export type SpeechServiceUpdateInput = z.input<
+  typeof SpeechServiceUpdateInputSchema
+>;
+
+export const SpeechServiceReorderInputSchema = z
+  .object({
+    serviceIds: z
+      .array(SpeechServiceIdSchema)
+      .min(1)
+      .max(50)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "Each service may appear only once.",
+      ),
+  })
+  .strict();
+export type SpeechServiceReorderInput = z.input<
+  typeof SpeechServiceReorderInputSchema
+>;
+
+export interface SpeechServiceClient {
+  list(): Promise<SpeechBackendConnection[]>;
+  create(input: SpeechServiceCreateInput): Promise<SpeechBackendConnection>;
+  update(
+    serviceId: string,
+    input: SpeechServiceUpdateInput,
+  ): Promise<SpeechBackendConnection>;
+  remove(serviceId: string): Promise<SpeechBackendConnection[]>;
+  reorder(input: SpeechServiceReorderInput): Promise<SpeechBackendConnection[]>;
+  test(serviceId: string): Promise<ConnectionTestSummary>;
+  exportDiagnostics(serviceId: string): Promise<RedactedConnectionDiagnostics>;
+}
 
 export const ConnectionSetupStateSchema = z
   .object({

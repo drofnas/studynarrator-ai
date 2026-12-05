@@ -46,6 +46,9 @@ const connected: ConnectionTestSummary = {
 class MemoryRepository implements ConnectionRepository {
   setup = { onboardingCompletedAt: null as string | null };
   connection = SpeechBackendConnectionSchema.parse({
+    serviceId: "speaches",
+    shortName: "speaches",
+    position: 0,
     backendId: "speaches",
     baseUrl: null,
     suppliedUrlForm: "unconfigured",

@@ -27,6 +27,9 @@ const stages = [
 describe("connection contracts", () => {
   it("accepts one address-managed connection and rejects credential-shaped authoring", () => {
     const connection = SpeechBackendConnectionSchema.parse({
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl: "http://speaches.lan:8000",
       suppliedUrlForm: "v1",

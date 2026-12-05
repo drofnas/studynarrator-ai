@@ -20,6 +20,9 @@ import {
   type SystemTimingConfiguration,
   type SpeechBackendConnection,
   type SpeechBackendConnectionAuthoring,
+  type SpeechServiceCreateInput,
+  type SpeechServiceReorderInput,
+  type SpeechServiceUpdateInput,
   type VoiceCatalog,
   type VoiceCatalogAuthoring,
   type VoiceTimingCalibration,
@@ -95,6 +98,28 @@ export interface StudyNarratorRepository {
     input: GlobalLexiconBuiltInEnabledInput,
   ): GlobalLexiconState;
   reimportBuiltInGlobalLexicon(): GlobalLexiconState;
+  /** Every speech service, in the user's order (ADR 0003). */
+  listSpeechServices(): SpeechBackendConnection[];
+  getSpeechService(serviceId: string): SpeechBackendConnection;
+  createSpeechService(
+    input: SpeechServiceCreateInput,
+    suppliedUrlForm: "root" | "v1" | "unconfigured",
+  ): SpeechBackendConnection;
+  replaceSpeechService(
+    serviceId: string,
+    input: SpeechServiceUpdateInput,
+    suppliedUrlForm: "root" | "v1" | "unconfigured",
+  ): SpeechBackendConnection;
+  /** Refuses to delete the last service. Returns the remaining services. */
+  deleteSpeechService(serviceId: string): SpeechBackendConnection[];
+  reorderSpeechServices(
+    input: SpeechServiceReorderInput,
+  ): SpeechBackendConnection[];
+  recordSpeechServiceTest(
+    serviceId: string,
+    summary: ConnectionTestSummary,
+  ): SpeechBackendConnection;
+  /** The first service in order. */
   getSpeechBackendConnection(): SpeechBackendConnection;
   replaceSpeechBackendConnection(
     input: SpeechBackendConnectionAuthoring,

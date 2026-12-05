@@ -314,6 +314,9 @@ async function fixture(
   };
   const repository = new MemoryRepository(
     {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches",
       baseUrl,
       suppliedUrlForm: "root",

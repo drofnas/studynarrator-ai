@@ -389,6 +389,9 @@ describe("Electron boundary", () => {
         return { disposition: "saved", fileName: "prompt.md" };
       if (channel === CONNECTION_CHANNELS.get)
         return {
+          serviceId: "speaches",
+          shortName: "speaches",
+          position: 0,
           backendId: "speaches",
           baseUrl: null,
           suppliedUrlForm: "unconfigured",
@@ -632,6 +635,9 @@ describe("Electron boundary", () => {
       availableVoiceIds: ["voice"],
     };
     const storedConnection = {
+      serviceId: "speaches",
+      shortName: "speaches",
+      position: 0,
       backendId: "speaches" as const,
       baseUrl: "http://127.0.0.1:8000",
       suppliedUrlForm: "root" as const,

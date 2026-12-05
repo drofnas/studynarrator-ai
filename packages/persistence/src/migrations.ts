@@ -862,6 +862,50 @@ export const STUDYNARRATOR_MIGRATIONS: readonly Migration[] = Object.freeze([
       `);
     },
   },
+  {
+    version: 16,
+    name: "multiple-speech-services",
+    up(database) {
+      // ADR 0003: the single connection becomes the first of an ordered list
+      // of services. It keeps every setting under the ID and short name
+      // `speaches`, and every saved voice keeps rendering on it.
+      database.exec(`
+        CREATE TABLE speech_services (
+          id TEXT PRIMARY KEY,
+          short_name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            CHECK (length(short_name) BETWEEN 1 AND 32),
+          backend_id TEXT NOT NULL CHECK (backend_id IN ('speaches', 'mlxAudio')),
+          position INTEGER NOT NULL CHECK (position >= 0),
+          base_url TEXT,
+          default_model_id TEXT,
+          default_voice_id TEXT,
+          timeout_seconds INTEGER NOT NULL CHECK (timeout_seconds BETWEEN 1 AND 600),
+          retry_count INTEGER NOT NULL CHECK (retry_count BETWEEN 0 AND 5),
+          response_format TEXT NOT NULL CHECK (response_format = 'wav'),
+          supplied_url_form TEXT NOT NULL CHECK (supplied_url_form IN ('root', 'v1', 'unconfigured')),
+          last_tested_at TEXT,
+          last_successful_test_at TEXT,
+          last_test_summary_json TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO speech_services (
+          id, short_name, backend_id, position, base_url, default_model_id, default_voice_id,
+          timeout_seconds, retry_count, response_format, supplied_url_form, last_tested_at,
+          last_successful_test_at, last_test_summary_json, created_at, updated_at
+        ) SELECT 'speaches', 'speaches', 'speaches', 0, base_url, default_model_id, default_voice_id,
+          timeout_seconds, retry_count, response_format, supplied_url_form, last_tested_at,
+          last_successful_test_at, last_test_summary_json, created_at, updated_at
+          FROM speech_backend_connection WHERE singleton_id = 1;
+        DROP TABLE speech_backend_connection;
+        ALTER TABLE speaker_mappings
+          ADD COLUMN service_id TEXT REFERENCES speech_services(id) ON DELETE SET NULL;
+        ALTER TABLE speaker_mappings ADD COLUMN delivery TEXT
+          CHECK (delivery IS NULL OR length(delivery) BETWEEN 1 AND 500);
+        UPDATE speaker_mappings SET service_id = 'speaches' WHERE voice_id IS NOT NULL;
+      `);
+    },
+  },
 ]);
 
 interface VersionRow {
