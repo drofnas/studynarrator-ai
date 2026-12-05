@@ -5,6 +5,7 @@ import {
   createRestVoiceCatalogClient,
   resolveConnectionClient,
   resolveSpeechServiceClient,
+  resolveSpeechServiceOrigin,
   resolveVoiceCatalogClient,
 } from "./connectionsClient.js";
 
@@ -155,6 +156,13 @@ describe("speech service REST client", () => {
     const speechServices = { list: vi.fn() };
     const browser = { studyNarrator: { speechServices } } as never;
     expect(resolveSpeechServiceClient(browser)).toBe(speechServices);
+  });
+
+  it("reports where speech services are reached from", () => {
+    const desktop = { studyNarrator: { speechServices: {} } } as never;
+    const browser = {} as never;
+    expect(resolveSpeechServiceOrigin(desktop)).toBe("desktop");
+    expect(resolveSpeechServiceOrigin(browser)).toBe("server");
   });
 
   it("calls every speech service route with the expected method", async () => {

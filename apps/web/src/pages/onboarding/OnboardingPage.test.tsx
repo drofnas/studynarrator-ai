@@ -330,6 +330,21 @@ describe("connection onboarding", () => {
     expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
   });
 
+  it("suggests the Docker host for a loopback Speaches address", async () => {
+    const connection = client();
+    renderApp(connection, "/onboarding");
+    const address = await screen.findByLabelText("Speaches address");
+
+    await userEvent.type(address, "http://localhost:8000");
+
+    expect(address).toHaveAccessibleDescription(
+      /points to its own container.*http:\/\/host\.docker\.internal:8000/u,
+    );
+    await userEvent.clear(address);
+    await userEvent.type(address, "http://speaches.test:8000");
+    expect(address).not.toHaveAccessibleDescription();
+  });
+
   it("persists Continue offline without configuring a server", async () => {
     const connection = client();
     renderApp(connection, "/onboarding");

@@ -9,6 +9,10 @@ import {
 } from "@studynarrator/shared-types";
 import { queryKeys } from "@/app/queryKeys.js";
 import { useConnections } from "@/features/connections/ConnectionProvider.js";
+import {
+  LoopbackAddressWarning,
+  loopbackAlternative,
+} from "@/features/connections/LoopbackAddressWarning.js";
 import { VoiceSelect } from "@/features/connections/VoiceSelect.js";
 import { presentVoices } from "@/features/connections/voicePresentation.js";
 import styles from "./SettingsPage.module.css";
@@ -401,6 +405,7 @@ function ServiceEditor({
       ).filter(({ availableOnServer }) => availableOnServer),
     [selectedModel, voiceCatalogQuery.data],
   );
+  const addressAlternative = loopbackAlternative(draft.baseUrl);
   const kindLabel = SPEECH_SERVICE_KIND_LABELS[draft.kind];
   const shortName = draft.shortName.trim().toLowerCase();
   const shortNameValid = SHORT_NAME_PATTERN.test(shortName);
@@ -590,27 +595,38 @@ function ServiceEditor({
               : "Use 1–32 lowercase letters, numbers, underscores, or hyphens, starting with a letter or number."}
           </span>
         </div>
-        <label>
-          Address
-          <input
-            type="url"
-            value={draft.baseUrl}
-            onChange={(event) => {
-              setCatalog({ status: "idle", catalog: null });
-              setDraft({
-                ...draft,
-                baseUrl: event.target.value,
-                defaultModelId: "",
-                defaultVoiceId: "",
-              });
-            }}
-            placeholder={
-              draft.kind === "mlxAudio"
-                ? "http://127.0.0.1:8001"
-                : "http://127.0.0.1:8000"
-            }
+        <div className={styles.fieldGroup}>
+          <label>
+            Address
+            <input
+              type="url"
+              value={draft.baseUrl}
+              aria-describedby={
+                addressAlternative
+                  ? "speech-service-address-warning"
+                  : undefined
+              }
+              onChange={(event) => {
+                setCatalog({ status: "idle", catalog: null });
+                setDraft({
+                  ...draft,
+                  baseUrl: event.target.value,
+                  defaultModelId: "",
+                  defaultVoiceId: "",
+                });
+              }}
+              placeholder={
+                draft.kind === "mlxAudio"
+                  ? "http://127.0.0.1:8001"
+                  : "http://127.0.0.1:8000"
+              }
+            />
+          </label>
+          <LoopbackAddressWarning
+            id="speech-service-address-warning"
+            alternative={addressAlternative}
           />
-        </label>
+        </div>
         <label>
           Model
           <select

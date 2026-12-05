@@ -872,6 +872,7 @@ describe("Electron boundary", () => {
       [SPEECH_SERVICE_CHANNELS.test]: { serviceId: "speaches" },
       [SPEECH_SERVICE_CHANNELS.exportDiagnostics]: { serviceId: "speaches" },
       [SCRATCHPAD_CHANNELS.preview]: {
+        serviceId: "speaches",
         modelId: "model",
         voiceId: "voice",
         speed: 1,
@@ -992,6 +993,15 @@ describe("Electron boundary", () => {
         handlers.get(channel)?.(undefined, { malformed: true, apiKey: secret }),
       ).rejects.toThrow();
     }
+    await expect(
+      handlers.get(SCRATCHPAD_CHANNELS.preview)?.(undefined, {
+        ...(inputs[SCRATCHPAD_CHANNELS.preview] as object),
+        serviceId: `../${secret}`,
+      }),
+    ).rejects.toThrow("The request does not match the Scratchpad contract.");
+    expect(scratchpad.preview).not.toHaveBeenCalledWith(
+      expect.objectContaining({ serviceId: `../${secret}` }),
+    );
   });
 
   it("forwards speech service operations and sanitizes their errors", async () => {

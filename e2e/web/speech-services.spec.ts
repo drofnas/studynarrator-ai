@@ -98,6 +98,14 @@ test.describe("Multiple speech services", () => {
       await expect(page.getByLabel("Kind")).toHaveValue("mlxAudio");
       await expect(page.getByLabel("Short name")).toHaveValue("mlx");
       await page.getByLabel("Address").fill(mlx.baseUrl);
+      // The fake server listens on loopback, which a Docker server cannot
+      // reach on the host, so the form suggests host.docker.internal.
+      await expect(page.getByLabel("Address")).toHaveAccessibleDescription(
+        new RegExp(
+          `points to its own container.*http://host\\.docker\\.internal:${new URL(mlx.baseUrl).port}`,
+          "u",
+        ),
+      );
       await page.getByRole("button", { name: "Refresh catalog" }).click();
       await expect(page.getByLabel("Model")).toHaveValue(
         FAKE_MLX_AUDIO_MODEL_ID,
@@ -166,6 +174,65 @@ test.describe("Multiple speech services", () => {
 
       await page.reload();
       await expect(serviceNames(page)).toHaveText(["mlx", "speaches"]);
+    });
+  });
+
+  test("tests voices on a chosen service from Quick Scratchpad and Voices", async ({
+    page,
+    request,
+    studyNarrator,
+  }) => {
+    await withMlxAudio(async (mlx) => {
+      const added = await addMlxThroughApi(request, studyNarrator, mlx);
+      const mlxSpeech = () =>
+        mlx
+          .getState()
+          .requests.filter(({ path }) => path === "/v1/audio/speech");
+      const scratchpadPreview = () =>
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            response.url().endsWith("/api/scratchpad/preview"),
+        );
+
+      await openRoute(page, studyNarrator, "/scratchpad");
+      // The service was added through the API, so reload the service list.
+      await page.reload();
+      await page.getByLabel("Speech service").selectOption(added.serviceId);
+      await expect(page.getByLabel("Model")).toHaveValue(
+        FAKE_MLX_AUDIO_MODEL_ID,
+      );
+      await page.getByLabel(/^Voice/u).selectOption("vivian");
+      await page.getByLabel("Passage").fill("Scratchpad on MLX Audio.");
+      const fromScratchpad = scratchpadPreview();
+      await page.getByRole("button", { name: "Render and Play" }).click();
+      const scratchpadResponse = await fromScratchpad;
+      expect(scratchpadResponse.request().postDataJSON()).toMatchObject({
+        serviceId: added.serviceId,
+        modelId: FAKE_MLX_AUDIO_MODEL_ID,
+        voiceId: "vivian",
+      });
+      expect(scratchpadResponse.ok()).toBe(true);
+      expect(mlxSpeech()).toEqual([
+        expect.objectContaining({
+          model: FAKE_MLX_AUDIO_MODEL_ID,
+          voice: "vivian",
+          status: 200,
+        }),
+      ]);
+
+      await openRoute(page, studyNarrator, "/settings/voices");
+      await page.getByLabel("Speech service").selectOption(added.serviceId);
+      const testSerena = page.getByRole("button", { name: /^Test serena/iu });
+      await expect(testSerena).toBeEnabled();
+      const fromVoices = scratchpadPreview();
+      await testSerena.click();
+      expect((await fromVoices).ok()).toBe(true);
+      expect(mlxSpeech()).toHaveLength(2);
+      expect(mlxSpeech()[1]).toMatchObject({
+        model: FAKE_MLX_AUDIO_MODEL_ID,
+        voice: "serena",
+      });
     });
   });
 

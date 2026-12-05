@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SpeechServiceIdSchema } from "./connections.js";
 import { PreviewAudioSchema, PreviewCacheMetadataSchema } from "./preview.js";
 
 export const SCRATCHPAD_SCHEMA_VERSION = 1;
@@ -9,6 +10,8 @@ export const SCRATCHPAD_CHANNELS = Object.freeze({
 
 export const ScratchpadPreviewInputSchema = z
   .object({
+    /** The speech service to synthesize with; the first service when omitted. */
+    serviceId: SpeechServiceIdSchema.optional(),
     modelId: z.string().trim().min(1).max(500),
     voiceId: z.string().trim().min(1).max(500),
     speed: z.number().positive().max(4),

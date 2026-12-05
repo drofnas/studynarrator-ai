@@ -193,3 +193,13 @@ export function resolveVoiceCatalogClient(
     browserWindow.studyNarrator?.voiceCatalog ?? createRestVoiceCatalogClient()
   );
 }
+
+/**
+ * Where speech services are reached from: the Electron main process on this
+ * computer, or the StudyNarrator AI server, which may run in a container.
+ */
+export function resolveSpeechServiceOrigin(
+  browserWindow: Window = window,
+): "desktop" | "server" {
+  return browserWindow.studyNarrator?.speechServices ? "desktop" : "server";
+}

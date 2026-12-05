@@ -36,6 +36,25 @@ describe("scratchpad contracts", () => {
     ).toThrow();
   });
 
+  it("accepts an optional speech service ID and rejects malformed ones", () => {
+    const input = {
+      modelId: "model",
+      voiceId: "voice",
+      speed: 1,
+      text: "x",
+      applyGlobalLexicon: false,
+    };
+    expect(
+      ScratchpadPreviewInputSchema.parse({ ...input, serviceId: "mlx-1" })
+        .serviceId,
+    ).toBe("mlx-1");
+    expect(ScratchpadPreviewInputSchema.parse(input).serviceId).toBeUndefined();
+    for (const serviceId of ["", "../mlx", "a".repeat(65), 7])
+      expect(() =>
+        ScratchpadPreviewInputSchema.parse({ ...input, serviceId }),
+      ).toThrow();
+  });
+
   it("validates portable base64 audio and its decoded byte count", () => {
     const result = {
       schemaVersion: 1,

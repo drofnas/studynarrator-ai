@@ -3,6 +3,10 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { queryKeys } from "@/app/queryKeys.js";
 import { useConnections } from "@/features/connections/ConnectionProvider.js";
+import {
+  LoopbackAddressWarning,
+  loopbackAlternative,
+} from "@/features/connections/LoopbackAddressWarning.js";
 import { VoiceSelect } from "@/features/connections/VoiceSelect.js";
 import { presentVoices } from "@/features/connections/voicePresentation.js";
 import styles from "./OnboardingPage.module.css";
@@ -11,6 +15,7 @@ export function OnboardingPage() {
   const navigate = useNavigate();
   const workspace = useConnections();
   const [baseUrl, setBaseUrl] = useState("");
+  const addressAlternative = loopbackAlternative(baseUrl);
   const [modelId, setModelId] = useState("");
   const [voiceId, setVoiceId] = useState("");
   const [catalogAddress, setCatalogAddress] = useState("");
@@ -174,9 +179,16 @@ export function OnboardingPage() {
             value={baseUrl}
             onChange={(event) => addressChanged(event.target.value)}
             placeholder="http://127.0.0.1:8000"
+            aria-describedby={
+              addressAlternative ? "onboarding-address-warning" : undefined
+            }
             required
           />
         </label>
+        <LoopbackAddressWarning
+          id="onboarding-address-warning"
+          alternative={addressAlternative}
+        />
         {catalog ? (
           <button
             type="button"

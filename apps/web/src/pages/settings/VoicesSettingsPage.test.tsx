@@ -90,7 +90,7 @@ function renderPage(children: ReactNode) {
 }
 
 describe("Voices settings", () => {
-  it("browses and favorites the voices of another speech service's model", async () => {
+  it("browses, favorites, and tests the voices of another speech service's model", async () => {
     const mlx = {
       ...savedConnection,
       serviceId: "mlx-1",
@@ -160,10 +160,23 @@ describe("Voices settings", () => {
       await screen.findByRole("button", { name: "Add vivian to favorites" }),
     ).toBeInTheDocument();
     expect(localVoiceCatalog.get).toHaveBeenCalledWith("qwen-model");
-    expect(screen.getByRole("button", { name: "Test vivian" })).toBeDisabled();
     expect(
-      screen.getByText(/Voice tests use the first speech service/u),
+      screen.getByText("Favorites and voice tests use the model of mlx."),
     ).toBeInTheDocument();
+    const testVivian = screen.getByRole("button", { name: "Test vivian" });
+    expect(testVivian).toBeEnabled();
+    scratchpadClient.preview.mockClear();
+    await userEvent.click(testVivian);
+    await waitFor(() =>
+      expect(scratchpadClient.preview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          serviceId: "mlx-1",
+          modelId: "qwen-model",
+          voiceId: "vivian",
+        }),
+        expect.any(AbortSignal),
+      ),
+    );
     await userEvent.click(
       screen.getByRole("button", { name: "Add vivian to favorites" }),
     );

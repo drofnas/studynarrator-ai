@@ -4,10 +4,11 @@ import {
   transformScratchpadPassage,
   type LexiconEntry,
 } from "@studynarrator/core";
-import type {
-  PersistenceClient,
-  ScratchpadClient,
-  VoiceCatalog,
+import {
+  SPEECH_SERVICE_KIND_LABELS,
+  type PersistenceClient,
+  type ScratchpadClient,
+  type VoiceCatalog,
 } from "@studynarrator/shared-types";
 import { queryKeys } from "@/app/queryKeys.js";
 import { useConnections } from "@/features/connections/ConnectionProvider.js";
@@ -22,6 +23,8 @@ const LAST_PASSAGE_STORAGE_KEY = "studynarrator.scratchpad.lastPassage";
 const SESSION_SETTINGS_STORAGE_KEY = "studynarrator.scratchpad.settings";
 
 type ScratchpadSessionSettings = {
+  /** The chosen speech service; empty means the first service. */
+  serviceId: string;
   modelId: string;
   voiceId: string;
   speed: number;
@@ -30,6 +33,7 @@ type ScratchpadSessionSettings = {
 };
 
 const DEFAULT_SESSION_SETTINGS: ScratchpadSessionSettings = {
+  serviceId: "",
   modelId: "",
   voiceId: "",
   speed: 1,
@@ -59,7 +63,16 @@ function readSessionSettings(): ScratchpadSessionSettings {
     );
     if (storedSettings) {
       const parsedSettings: unknown = JSON.parse(storedSettings);
-      if (isScratchpadSessionSettings(parsedSettings)) return parsedSettings;
+      if (isScratchpadSessionSettings(parsedSettings))
+        return {
+          ...parsedSettings,
+          // Settings saved before service choice have no service ID.
+          serviceId:
+            typeof (parsedSettings as { serviceId?: unknown }).serviceId ===
+            "string"
+              ? parsedSettings.serviceId
+              : "",
+        };
     }
     return {
       ...DEFAULT_SESSION_SETTINGS,
@@ -91,6 +104,9 @@ export function ScratchpadPage({
   });
   const { play: playAudition } = useAudioAudition<"scratchpad">();
   const [initialSessionSettings] = useState(readSessionSettings);
+  const [chosenServiceId, setChosenServiceId] = useState(
+    initialSessionSettings.serviceId,
+  );
   const [modelId, setModelId] = useState(initialSessionSettings.modelId);
   const [voiceId, setVoiceId] = useState(initialSessionSettings.voiceId);
   const [speed, setSpeed] = useState(initialSessionSettings.speed);
@@ -165,21 +181,83 @@ export function ScratchpadPage({
     try {
       window.sessionStorage.setItem(
         SESSION_SETTINGS_STORAGE_KEY,
-        JSON.stringify({ modelId, voiceId, speed, text, applyGlobalLexicon }),
+        JSON.stringify({
+          serviceId: chosenServiceId,
+          modelId,
+          voiceId,
+          speed,
+          text,
+          applyGlobalLexicon,
+        }),
       );
       if (text) window.sessionStorage.setItem(LAST_PASSAGE_STORAGE_KEY, text);
       else window.sessionStorage.removeItem(LAST_PASSAGE_STORAGE_KEY);
     } catch {
       /* Session storage can be unavailable in restricted browser contexts. */
     }
-  }, [applyGlobalLexicon, modelId, speed, text, voiceId]);
+  }, [applyGlobalLexicon, chosenServiceId, modelId, speed, text, voiceId]);
 
-  const connection = connections.connection;
-  const speechCatalogState = connections.catalog;
-  const modelOptions =
-    speechCatalogState.status === "ready"
-      ? speechCatalogState.catalog.models
-      : [];
+  const { services } = connections;
+  const chosenService = services.find(
+    ({ serviceId }) => serviceId === chosenServiceId,
+  );
+  // The first service keeps the shared catalog; others load their own.
+  const otherService =
+    chosenService && chosenService !== services[0] ? chosenService : null;
+  const connection = otherService ?? connections.connection;
+  const otherSpeechCatalogInput = otherService?.baseUrl
+    ? {
+        kind: otherService.backendId,
+        baseUrl: otherService.baseUrl,
+        timeoutSeconds: otherService.timeoutSeconds,
+        retryCount: otherService.retryCount,
+      }
+    : null;
+  const otherSpeechCatalogQuery = useQuery({
+    queryKey: queryKeys.connection.speechCatalog(
+      otherSpeechCatalogInput ?? {
+        kind: "",
+        baseUrl: "",
+        timeoutSeconds: 0,
+        retryCount: 0,
+      },
+    ),
+    queryFn: ({ signal }) =>
+      connections.discoverCatalog(otherSpeechCatalogInput!, signal),
+    enabled: otherSpeechCatalogInput !== null,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const otherCatalog = otherSpeechCatalogQuery.data;
+  const otherCatalogError = otherSpeechCatalogQuery.isError
+    ? message(otherSpeechCatalogQuery.error)
+    : "";
+  const otherCatalogRequested = otherSpeechCatalogInput !== null;
+  const speechCatalogState = useMemo<(typeof connections)["catalog"]>(() => {
+    if (!otherService) return connections.catalog;
+    if (otherCatalog)
+      return { status: "ready", catalog: otherCatalog, error: "" };
+    if (otherCatalogError)
+      return { status: "failed", catalog: null, error: otherCatalogError };
+    return {
+      status: otherCatalogRequested ? "loading" : "idle",
+      catalog: null,
+      error: "",
+    };
+  }, [
+    connections.catalog,
+    otherCatalog,
+    otherCatalogError,
+    otherCatalogRequested,
+    otherService,
+  ]);
+  const modelOptions = useMemo(
+    () =>
+      speechCatalogState.status === "ready"
+        ? speechCatalogState.catalog.models
+        : [],
+    [speechCatalogState],
+  );
   const speechModel = modelOptions.find((item) => item.modelId === modelId);
   const voiceOptions = useMemo(() => {
     if (!catalog || catalogState !== "ready" || !speechModel) return [];
@@ -256,7 +334,14 @@ export function ScratchpadPage({
         async (signal) =>
           (
             await previewMutation.mutateAsync({
-              input: { modelId, voiceId, speed, text, applyGlobalLexicon },
+              input: {
+                ...(otherService ? { serviceId: otherService.serviceId } : {}),
+                modelId,
+                voiceId,
+                speed,
+                text,
+                applyGlobalLexicon,
+              },
               signal,
             })
           ).audio,
@@ -285,6 +370,27 @@ export function ScratchpadPage({
           <h3>Voice setup</h3>
         </div>
         <div className={styles.setupGrid}>
+          {services.length > 1 ? (
+            <label htmlFor="scratchpad-service">
+              Speech service
+              <select
+                id="scratchpad-service"
+                value={chosenService?.serviceId ?? services[0]?.serviceId ?? ""}
+                onChange={(event) => {
+                  setChosenServiceId(event.target.value);
+                  setModelId("");
+                  setVoiceId("");
+                  setError("");
+                }}
+              >
+                {services.map((service) => (
+                  <option key={service.serviceId} value={service.serviceId}>
+                    {`${service.shortName} (${SPEECH_SERVICE_KIND_LABELS[service.backendId]})`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label htmlFor="scratchpad-model">
             Model
             <select
@@ -333,7 +439,9 @@ export function ScratchpadPage({
         </div>
         {connection?.baseUrl ? null : (
           <p className={styles.fieldError}>
-            Configure the Speaches server in Settings before synthesis.
+            {otherService
+              ? `Add a server address for ${otherService.shortName} in Settings before synthesis.`
+              : "Configure the Speaches server in Settings before synthesis."}
           </p>
         )}
         {speechCatalogState?.status === "loading" ? (
