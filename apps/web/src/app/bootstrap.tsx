@@ -6,6 +6,7 @@ import { resolveSystemClient } from "@/services/system/systemClient.js";
 import { resolvePersistenceClient } from "@/services/persistence/persistenceClient.js";
 import {
   resolveConnectionClient,
+  resolveSpeechServiceClient,
   resolveVoiceCatalogClient,
 } from "@/services/connections/connectionsClient.js";
 import { createScriptAnalysisWorkerClient } from "@/workers/parser/parserClient.js";
@@ -28,6 +29,7 @@ createRoot(root).render(
         client={resolveSystemClient()}
         persistence={resolvePersistenceClient()}
         connection={resolveConnectionClient()}
+        speechServices={resolveSpeechServiceClient()}
         voiceCatalog={resolveVoiceCatalogClient()}
         scratchpad={resolveScratchpadClient()}
         projectPreview={resolveProjectPreviewClient()}

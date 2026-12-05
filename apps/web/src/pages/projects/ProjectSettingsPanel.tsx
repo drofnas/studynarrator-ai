@@ -1,7 +1,17 @@
 import { Link } from "react-router";
+import {
+  SPEECH_SERVICE_KIND_LABELS,
+  SPEECH_SERVICE_KIND_SUPPORTS_DELIVERY,
+} from "@studynarrator/shared-types";
 import { VoiceSelect } from "@/features/connections/VoiceSelect.js";
 import { LexiconEditor } from "@/features/lexicon/LexiconEditor.js";
-import { speakerVoiceSelection } from "@/features/projects/projectAuthoring.js";
+import { SpeakerDeliveryInput } from "@/features/projects/SpeakerDeliveryInput.js";
+import {
+  effectiveService,
+  resolveScriptHint,
+  serviceStartingVoice,
+  speakerVoiceSelection,
+} from "@/features/projects/voiceResolution.js";
 import styles from "./ProjectsPage.module.css";
 import type { ProjectPageController } from "./useProjectsPageController.js";
 
@@ -22,11 +32,20 @@ export function ProjectConfigurationPanel({
     enabledVoices,
     presentedEnabledVoices,
     voiceSelectionState,
+    serviceOptions,
     selectedConnection,
     speechCatalogState,
     discover,
     navigate,
   } = controller;
+
+  // A service column appears once there is a choice of service, and a
+  // delivery column once any service can perform deliveries (ADR 0003).
+  const chooseService = serviceOptions.length > 1;
+  const showDelivery = serviceOptions.some(
+    ({ kind }) => SPEECH_SERVICE_KIND_SUPPORTS_DELIVERY[kind],
+  );
+  const columnCount = 4 + (chooseService ? 1 : 0) + (showDelivery ? 1 : 0);
 
   return (
     <aside className={styles.configRail} aria-label="Project configuration">
@@ -74,11 +93,15 @@ export function ProjectConfigurationPanel({
           aria-label="Project speakers"
           tabIndex={0}
         >
-          <table className={styles.speakerTable}>
+          <table
+            className={`${styles.speakerTable} ${chooseService || showDelivery ? styles.speakerTableServices : ""}`}
+          >
             <thead>
               <tr>
                 <th scope="col">Name</th>
+                {chooseService ? <th scope="col">Service</th> : null}
                 <th scope="col">Voice</th>
+                {showDelivery ? <th scope="col">Delivery</th> : null}
                 <th scope="col">Speed</th>
                 <th scope="col">Gain dB</th>
               </tr>
@@ -86,91 +109,197 @@ export function ProjectConfigurationPanel({
             <tbody>
               {configuration.speakers.length === 0 ? (
                 <tr>
-                  <td colSpan={4}>No speakers discovered.</td>
+                  <td colSpan={columnCount}>No speakers discovered.</td>
                 </tr>
               ) : (
-                displayedSpeakers.map((row) => (
-                  <tr
-                    className={!row.discovered ? styles.unused : ""}
-                    key={row.speakerId}
-                  >
-                    <td>
-                      <input
-                        aria-label={`Name for speaker ${row.speakerId}`}
-                        value={row.displayName}
-                        onFocus={beginSpeakerNameEdit}
-                        onBlur={endSpeakerNameEdit}
-                        onChange={(event) =>
-                          updateSpeaker(row.speakerId, {
-                            displayName: event.target.value,
-                          })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <VoiceSelect
-                        aria-label={`Voice for speaker ${row.speakerId}`}
-                        aria-describedby={
-                          row.voiceHint === undefined
-                            ? undefined
-                            : "script-voice-legend"
-                        }
-                        disabled={enabledVoices.length === 0}
-                        value={
-                          enabledVoices.some(
-                            ({ voiceId }) => voiceId === row.voiceId,
-                          )
-                            ? (row.voiceId ?? "")
-                            : ""
-                        }
-                        voices={presentedEnabledVoices}
-                        scriptDefaultVoiceId={row.voiceHint}
-                        emptyOption={
-                          enabledVoices.length === 0
-                            ? voiceSelectionState === "loading"
-                              ? "Loading supported voices…"
-                              : "No supported voices"
-                            : undefined
-                        }
-                        onChange={(voiceId) =>
-                          updateSpeaker(
-                            row.speakerId,
-                            speakerVoiceSelection(row, voiceId),
-                          )
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        aria-label={`Speed for speaker ${row.speakerId}`}
-                        type="number"
-                        step="0.05"
-                        min="0.01"
-                        max="4"
-                        value={row.speed}
-                        onChange={(event) =>
-                          updateSpeaker(row.speakerId, {
-                            speed: Number(event.target.value),
-                          })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        aria-label={`Gain dB for speaker ${row.speakerId}`}
-                        type="number"
-                        min="-60"
-                        max="24"
-                        value={row.gainDb}
-                        onChange={(event) =>
-                          updateSpeaker(row.speakerId, {
-                            gainDb: Number(event.target.value),
-                          })
-                        }
-                      />
-                    </td>
-                  </tr>
-                ))
+                displayedSpeakers.map((row) => {
+                  const rowService =
+                    effectiveService(row, serviceOptions) ?? serviceOptions[0]!;
+                  const hint = resolveScriptHint(row, serviceOptions);
+                  const hintService =
+                    hint.status === "available"
+                      ? hint.service.serviceId
+                      : undefined;
+                  const rowVoices = rowService.voices;
+                  const supportsDelivery =
+                    SPEECH_SERVICE_KIND_SUPPORTS_DELIVERY[rowService.kind];
+                  return (
+                    <tr
+                      className={!row.discovered ? styles.unused : ""}
+                      key={row.speakerId}
+                    >
+                      <td>
+                        <input
+                          aria-label={`Name for speaker ${row.speakerId}`}
+                          value={row.displayName}
+                          onFocus={beginSpeakerNameEdit}
+                          onBlur={endSpeakerNameEdit}
+                          onChange={(event) =>
+                            updateSpeaker(row.speakerId, {
+                              displayName: event.target.value,
+                            })
+                          }
+                        />
+                      </td>
+                      {chooseService ? (
+                        <td>
+                          <select
+                            aria-label={`Service for speaker ${row.speakerId}`}
+                            aria-describedby={
+                              hintService === undefined
+                                ? undefined
+                                : "script-voice-legend"
+                            }
+                            value={rowService.serviceId ?? ""}
+                            onChange={(event) => {
+                              const next = serviceOptions.find(
+                                ({ serviceId }) =>
+                                  (serviceId ?? "") === event.target.value,
+                              );
+                              if (!next) return;
+                              const voiceId =
+                                hintService === next.serviceId &&
+                                hint.status === "available"
+                                  ? hint.voiceId
+                                  : serviceStartingVoice(next);
+                              if (voiceId === null) return;
+                              updateSpeaker(
+                                row.speakerId,
+                                speakerVoiceSelection(
+                                  row,
+                                  serviceOptions,
+                                  next.serviceId,
+                                  voiceId,
+                                ),
+                              );
+                            }}
+                          >
+                            {serviceOptions.map((service) => {
+                              const label = `${service.shortName} (${SPEECH_SERVICE_KIND_LABELS[service.kind]})`;
+                              return (
+                                <option
+                                  key={service.serviceId ?? ""}
+                                  value={service.serviceId ?? ""}
+                                  disabled={
+                                    service !== rowService &&
+                                    service.voices.length === 0
+                                  }
+                                >
+                                  {service.serviceId === hintService
+                                    ? `* ${label} (script default)`
+                                    : service.voices.length === 0
+                                      ? `${label} — no voices available`
+                                      : label}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </td>
+                      ) : null}
+                      <td>
+                        <VoiceSelect
+                          aria-label={`Voice for speaker ${row.speakerId}`}
+                          aria-describedby={
+                            row.voiceHint === undefined
+                              ? undefined
+                              : "script-voice-legend"
+                          }
+                          disabled={rowVoices.length === 0}
+                          value={
+                            rowVoices.some(
+                              ({ voiceId }) => voiceId === row.voiceId,
+                            )
+                              ? (row.voiceId ?? "")
+                              : ""
+                          }
+                          voices={
+                            rowService === serviceOptions[0]
+                              ? presentedEnabledVoices
+                              : rowService.presented
+                          }
+                          scriptDefaultVoiceId={
+                            hintService === undefined
+                              ? chooseService
+                                ? undefined
+                                : row.voiceHint
+                              : hintService === rowService.serviceId
+                                ? row.voiceHint
+                                : undefined
+                          }
+                          emptyOption={
+                            rowVoices.length === 0
+                              ? (
+                                  rowService === serviceOptions[0]
+                                    ? voiceSelectionState === "loading"
+                                    : rowService.state === "loading"
+                                )
+                                ? "Loading supported voices…"
+                                : "No supported voices"
+                              : undefined
+                          }
+                          onChange={(voiceId) => {
+                            updateSpeaker(
+                              row.speakerId,
+                              speakerVoiceSelection(
+                                row,
+                                serviceOptions,
+                                rowService.serviceId,
+                                voiceId,
+                              ),
+                            );
+                          }}
+                        />
+                      </td>
+                      {showDelivery ? (
+                        <td>
+                          {supportsDelivery ? (
+                            <SpeakerDeliveryInput
+                              label={`Delivery for speaker ${row.speakerId}`}
+                              value={row.delivery ?? null}
+                              onCommit={(delivery) =>
+                                updateSpeaker(row.speakerId, { delivery })
+                              }
+                            />
+                          ) : (
+                            <span className={styles.deliveryUnsupported}>
+                              Not supported by{" "}
+                              {SPEECH_SERVICE_KIND_LABELS[rowService.kind]}
+                            </span>
+                          )}
+                        </td>
+                      ) : null}
+                      <td>
+                        <input
+                          aria-label={`Speed for speaker ${row.speakerId}`}
+                          type="number"
+                          step="0.05"
+                          min="0.01"
+                          max="4"
+                          value={row.speed}
+                          onChange={(event) =>
+                            updateSpeaker(row.speakerId, {
+                              speed: Number(event.target.value),
+                            })
+                          }
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Gain dB for speaker ${row.speakerId}`}
+                          type="number"
+                          min="-60"
+                          max="24"
+                          value={row.gainDb}
+                          onChange={(event) =>
+                            updateSpeaker(row.speakerId, {
+                              gainDb: Number(event.target.value),
+                            })
+                          }
+                        />
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

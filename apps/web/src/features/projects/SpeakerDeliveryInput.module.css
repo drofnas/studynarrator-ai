@@ -1,0 +1,6 @@
+.fieldError {
+  margin: 5px 0 0;
+  color: var(--fault);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
