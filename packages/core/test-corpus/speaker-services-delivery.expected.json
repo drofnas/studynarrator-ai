@@ -1,0 +1,545 @@
+{
+  "parse": {
+    "grammarVersion": 1,
+    "cirSchemaVersion": 1,
+    "source": "[speaker_narrator|af_heart] Alice slowly approached the mysterious door.\n[speaker_alice|mlx:vivian|nervous, whispering] Is anybody in there?\n[speaker_guard|mlx:aiden|angry, authoritative] Who dares enter my castle?\n[speaker_alice||terrified, trembling] I'm sorry! I didn't know anyone lived here!\n[speaker_guard|mlx:aiden|laughing, friendly] I'm only kidding. Come on in!\n[speaker_alice] Her voice settled.\n[speaker_bob|ryan] Bob uses a voice matched across services.\n[speaker_bob|mlx:ryan] A different service for Bob is a conflict.\n[speaker_carol|mlx:] A service without a voice stays literal.\n[speaker_carol|ryan|] An empty delivery stays literal.\n",
+    "nodes": [
+      {
+        "ordinal": 1,
+        "range": {
+          "start": {
+            "line": 1,
+            "column": 29
+          },
+          "end": {
+            "line": 1,
+            "column": 73
+          }
+        },
+        "type": "speech",
+        "speakerId": "narrator",
+        "rawText": "Alice slowly approached the mysterious door.",
+        "readableText": "Alice slowly approached the mysterious door.",
+        "annotations": []
+      },
+      {
+        "ordinal": 2,
+        "range": {
+          "start": {
+            "line": 2,
+            "column": 48
+          },
+          "end": {
+            "line": 2,
+            "column": 68
+          }
+        },
+        "type": "speech",
+        "speakerId": "alice",
+        "rawText": "Is anybody in there?",
+        "readableText": "Is anybody in there?",
+        "annotations": [],
+        "delivery": "nervous, whispering"
+      },
+      {
+        "ordinal": 3,
+        "range": {
+          "start": {
+            "line": 3,
+            "column": 48
+          },
+          "end": {
+            "line": 3,
+            "column": 74
+          }
+        },
+        "type": "speech",
+        "speakerId": "guard",
+        "rawText": "Who dares enter my castle?",
+        "readableText": "Who dares enter my castle?",
+        "annotations": [],
+        "delivery": "angry, authoritative"
+      },
+      {
+        "ordinal": 4,
+        "range": {
+          "start": {
+            "line": 4,
+            "column": 39
+          },
+          "end": {
+            "line": 4,
+            "column": 82
+          }
+        },
+        "type": "speech",
+        "speakerId": "alice",
+        "rawText": "I'm sorry! I didn't know anyone lived here!",
+        "readableText": "I'm sorry! I didn't know anyone lived here!",
+        "annotations": [],
+        "delivery": "terrified, trembling"
+      },
+      {
+        "ordinal": 5,
+        "range": {
+          "start": {
+            "line": 5,
+            "column": 46
+          },
+          "end": {
+            "line": 5,
+            "column": 75
+          }
+        },
+        "type": "speech",
+        "speakerId": "guard",
+        "rawText": "I'm only kidding. Come on in!",
+        "readableText": "I'm only kidding. Come on in!",
+        "annotations": [],
+        "delivery": "laughing, friendly"
+      },
+      {
+        "ordinal": 6,
+        "range": {
+          "start": {
+            "line": 6,
+            "column": 17
+          },
+          "end": {
+            "line": 6,
+            "column": 35
+          }
+        },
+        "type": "speech",
+        "speakerId": "alice",
+        "rawText": "Her voice settled.",
+        "readableText": "Her voice settled.",
+        "annotations": []
+      },
+      {
+        "ordinal": 7,
+        "range": {
+          "start": {
+            "line": 7,
+            "column": 20
+          },
+          "end": {
+            "line": 7,
+            "column": 61
+          }
+        },
+        "type": "speech",
+        "speakerId": "bob",
+        "rawText": "Bob uses a voice matched across services.",
+        "readableText": "Bob uses a voice matched across services.",
+        "annotations": []
+      },
+      {
+        "ordinal": 8,
+        "range": {
+          "start": {
+            "line": 8,
+            "column": 24
+          },
+          "end": {
+            "line": 8,
+            "column": 66
+          }
+        },
+        "type": "speech",
+        "speakerId": "bob",
+        "rawText": "A different service for Bob is a conflict.",
+        "readableText": "A different service for Bob is a conflict.",
+        "annotations": []
+      },
+      {
+        "ordinal": 9,
+        "range": {
+          "start": {
+            "line": 9,
+            "column": 1
+          },
+          "end": {
+            "line": 9,
+            "column": 62
+          }
+        },
+        "type": "speech",
+        "speakerId": "bob",
+        "rawText": "[speaker_carol|mlx:] A service without a voice stays literal.",
+        "readableText": "[speaker_carol|mlx:] A service without a voice stays literal.",
+        "annotations": []
+      },
+      {
+        "ordinal": 10,
+        "range": {
+          "start": {
+            "line": 10,
+            "column": 1
+          },
+          "end": {
+            "line": 10,
+            "column": 55
+          }
+        },
+        "type": "speech",
+        "speakerId": "bob",
+        "rawText": "[speaker_carol|ryan|] An empty delivery stays literal.",
+        "readableText": "[speaker_carol|ryan|] An empty delivery stays literal.",
+        "annotations": []
+      }
+    ],
+    "discoveries": {
+      "speakers": [
+        {
+          "id": "narrator",
+          "occurrences": [
+            {
+              "range": {
+                "start": {
+                  "line": 1,
+                  "column": 1
+                },
+                "end": {
+                  "line": 1,
+                  "column": 28
+                }
+              }
+            }
+          ],
+          "voiceHint": "af_heart"
+        },
+        {
+          "id": "alice",
+          "occurrences": [
+            {
+              "range": {
+                "start": {
+                  "line": 2,
+                  "column": 1
+                },
+                "end": {
+                  "line": 2,
+                  "column": 47
+                }
+              }
+            },
+            {
+              "range": {
+                "start": {
+                  "line": 4,
+                  "column": 1
+                },
+                "end": {
+                  "line": 4,
+                  "column": 38
+                }
+              }
+            },
+            {
+              "range": {
+                "start": {
+                  "line": 6,
+                  "column": 1
+                },
+                "end": {
+                  "line": 6,
+                  "column": 16
+                }
+              }
+            }
+          ],
+          "voiceHint": "vivian",
+          "serviceHint": "mlx"
+        },
+        {
+          "id": "guard",
+          "occurrences": [
+            {
+              "range": {
+                "start": {
+                  "line": 3,
+                  "column": 1
+                },
+                "end": {
+                  "line": 3,
+                  "column": 47
+                }
+              }
+            },
+            {
+              "range": {
+                "start": {
+                  "line": 5,
+                  "column": 1
+                },
+                "end": {
+                  "line": 5,
+                  "column": 45
+                }
+              }
+            }
+          ],
+          "voiceHint": "aiden",
+          "serviceHint": "mlx"
+        },
+        {
+          "id": "bob",
+          "occurrences": [
+            {
+              "range": {
+                "start": {
+                  "line": 7,
+                  "column": 1
+                },
+                "end": {
+                  "line": 7,
+                  "column": 19
+                }
+              }
+            },
+            {
+              "range": {
+                "start": {
+                  "line": 8,
+                  "column": 1
+                },
+                "end": {
+                  "line": 8,
+                  "column": 23
+                }
+              }
+            }
+          ],
+          "voiceHint": "ryan"
+        }
+      ],
+      "pauses": [],
+      "sections": [],
+      "pronunciations": []
+    },
+    "summary": {
+      "speakerCount": 4,
+      "pauseIdCount": 0,
+      "sectionCount": 0,
+      "speechSegmentCount": 10,
+      "explicitPauseSegmentCount": 0,
+      "pronunciationAnnotationCount": 0,
+      "paragraphBreakCount": 0,
+      "characterCount": 651
+    },
+    "errors": [
+      {
+        "code": "INVALID_SPEAKER_VOICE_HINT",
+        "message": "Speaker directive has an empty or invalid voice hint.",
+        "line": 9,
+        "column": 16,
+        "offendingText": "[speaker_carol|mlx:] A service without a voice stays literal.",
+        "ignorePattern": "[speaker_carol|mlx:]",
+        "suggestion": "Use [speaker_name|voice_id] or [speaker_name|service:voice_id], with names containing only letters, numbers, dots, underscores, or hyphens, or remove the |voice part."
+      },
+      {
+        "code": "INVALID_SPEAKER_DELIVERY",
+        "message": "Speaker directive has an empty or invalid delivery.",
+        "line": 10,
+        "column": 21,
+        "offendingText": "[speaker_carol|ryan|] An empty delivery stays literal.",
+        "ignorePattern": "[speaker_carol|ryan|]",
+        "suggestion": "Use [speaker_name|voice_id|delivery] or [speaker_name||delivery] with a delivery of at most 500 characters and no | [ ] { } characters."
+      }
+    ],
+    "warnings": [
+      {
+        "code": "CONFLICTING_SPEAKER_VOICE_HINT",
+        "message": "Speaker bob already uses voice hint ryan; mlx:ryan is ignored.",
+        "line": 8,
+        "column": 1,
+        "offendingText": "[speaker_bob|mlx:ryan] A different service for Bob is a conflict.",
+        "ignorePattern": "[speaker_bob|mlx:ryan]",
+        "suggestion": "Use one voice hint for speaker bob, or remove the |mlx:ryan part. The first hint in the script wins."
+      }
+    ]
+  },
+  "transform": {
+    "transformVersion": 1,
+    "source": "[speaker_narrator|af_heart] Alice slowly approached the mysterious door.\n[speaker_alice|mlx:vivian|nervous, whispering] Is anybody in there?\n[speaker_guard|mlx:aiden|angry, authoritative] Who dares enter my castle?\n[speaker_alice||terrified, trembling] I'm sorry! I didn't know anyone lived here!\n[speaker_guard|mlx:aiden|laughing, friendly] I'm only kidding. Come on in!\n[speaker_alice] Her voice settled.\n[speaker_bob|ryan] Bob uses a voice matched across services.\n[speaker_bob|mlx:ryan] A different service for Bob is a conflict.\n[speaker_carol|mlx:] A service without a voice stays literal.\n[speaker_carol|ryan|] An empty delivery stays literal.\n",
+    "segments": [
+      {
+        "nodeOrdinal": 1,
+        "speakerId": "narrator",
+        "sourceRange": {
+          "start": {
+            "line": 1,
+            "column": 29
+          },
+          "end": {
+            "line": 1,
+            "column": 73
+          }
+        },
+        "readableText": "Alice slowly approached the mysterious door.",
+        "ttsText": "Alice slowly approached the mysterious door.",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 2,
+        "speakerId": "alice",
+        "sourceRange": {
+          "start": {
+            "line": 2,
+            "column": 48
+          },
+          "end": {
+            "line": 2,
+            "column": 68
+          }
+        },
+        "readableText": "Is anybody in there?",
+        "ttsText": "Is anybody in there?",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 3,
+        "speakerId": "guard",
+        "sourceRange": {
+          "start": {
+            "line": 3,
+            "column": 48
+          },
+          "end": {
+            "line": 3,
+            "column": 74
+          }
+        },
+        "readableText": "Who dares enter my castle?",
+        "ttsText": "Who dares enter my castle?",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 4,
+        "speakerId": "alice",
+        "sourceRange": {
+          "start": {
+            "line": 4,
+            "column": 39
+          },
+          "end": {
+            "line": 4,
+            "column": 82
+          }
+        },
+        "readableText": "I'm sorry! I didn't know anyone lived here!",
+        "ttsText": "I'm sorry! I didn't know anyone lived here!",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 5,
+        "speakerId": "guard",
+        "sourceRange": {
+          "start": {
+            "line": 5,
+            "column": 46
+          },
+          "end": {
+            "line": 5,
+            "column": 75
+          }
+        },
+        "readableText": "I'm only kidding. Come on in!",
+        "ttsText": "I'm only kidding. Come on in!",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 6,
+        "speakerId": "alice",
+        "sourceRange": {
+          "start": {
+            "line": 6,
+            "column": 17
+          },
+          "end": {
+            "line": 6,
+            "column": 35
+          }
+        },
+        "readableText": "Her voice settled.",
+        "ttsText": "Her voice settled.",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 7,
+        "speakerId": "bob",
+        "sourceRange": {
+          "start": {
+            "line": 7,
+            "column": 20
+          },
+          "end": {
+            "line": 7,
+            "column": 61
+          }
+        },
+        "readableText": "Bob uses a voice matched across services.",
+        "ttsText": "Bob uses a voice matched across services.",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 8,
+        "speakerId": "bob",
+        "sourceRange": {
+          "start": {
+            "line": 8,
+            "column": 24
+          },
+          "end": {
+            "line": 8,
+            "column": 66
+          }
+        },
+        "readableText": "A different service for Bob is a conflict.",
+        "ttsText": "A different service for Bob is a conflict.",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 9,
+        "speakerId": "bob",
+        "sourceRange": {
+          "start": {
+            "line": 9,
+            "column": 1
+          },
+          "end": {
+            "line": 9,
+            "column": 62
+          }
+        },
+        "readableText": "[speaker_carol|mlx:] A service without a voice stays literal.",
+        "ttsText": "[speaker_carol|mlx:] A service without a voice stays literal.",
+        "matches": []
+      },
+      {
+        "nodeOrdinal": 10,
+        "speakerId": "bob",
+        "sourceRange": {
+          "start": {
+            "line": 10,
+            "column": 1
+          },
+          "end": {
+            "line": 10,
+            "column": 55
+          }
+        },
+        "readableText": "[speaker_carol|ryan|] An empty delivery stays literal.",
+        "ttsText": "[speaker_carol|ryan|] An empty delivery stays literal.",
+        "matches": []
+      }
+    ],
+    "readableTranscript": "Alice slowly approached the mysterious door.\nIs anybody in there?\nWho dares enter my castle?\nI'm sorry! I didn't know anyone lived here!\nI'm only kidding. Come on in!\nHer voice settled.\nBob uses a voice matched across services.\nA different service for Bob is a conflict.\n[speaker_carol|mlx:] A service without a voice stays literal.\n[speaker_carol|ryan|] An empty delivery stays literal.",
+    "ttsTranscript": "Alice slowly approached the mysterious door.\nIs anybody in there?\nWho dares enter my castle?\nI'm sorry! I didn't know anyone lived here!\nI'm only kidding. Come on in!\nHer voice settled.\nBob uses a voice matched across services.\nA different service for Bob is a conflict.\n[speaker_carol|mlx:] A service without a voice stays literal.\n[speaker_carol|ryan|] An empty delivery stays literal.",
+    "matches": [],
+    "errors": [],
+    "warnings": [],
+    "synthesisReady": false
+  }
+}

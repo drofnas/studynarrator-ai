@@ -19,6 +19,20 @@ export const VoiceHintSchema = z
   .string()
   .max(VOICE_HINT_MAX_LENGTH)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
+export const SERVICE_HINT_MAX_LENGTH = 32;
+// A speech service short name as written in a script: `[speaker_a|mlx:ryan]`.
+export const ServiceHintSchema = z
+  .string()
+  .max(SERVICE_HINT_MAX_LENGTH)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/u);
+export const DELIVERY_MAX_LENGTH = 500;
+// A delivery (emotion or style) instruction: `[speaker_a|ryan|calm, warm]`.
+// Trimmed, single-line, and free of directive punctuation.
+export const DeliverySchema = z
+  .string()
+  .min(1)
+  .max(DELIVERY_MAX_LENGTH)
+  .regex(/^[^\s|[\]{}\p{Cc}](?:[^|[\]{}\p{Cc}]*[^\s|[\]{}\p{Cc}])?$/u);
 export const PauseIdSchema = z.string().regex(/^pause_[A-Za-z0-9_-]*$/u);
 export const SupportedPauseIdSchema = z.enum(SUPPORTED_PAUSE_IDS);
 export type SupportedPauseId = z.infer<typeof SupportedPauseIdSchema>;
@@ -78,6 +92,9 @@ const SpeechNodeSchema = NodeBaseSchema.extend({
   rawText: z.string().min(1),
   readableText: z.string().min(1),
   annotations: z.array(PronunciationAnnotationSchema),
+  // Set by the speaker directive that made this speaker active. Omitted when
+  // that directive carried no delivery, so pre-delivery CIR is unchanged.
+  delivery: DeliverySchema.optional(),
 }).strict();
 
 const PauseNodeSchema = NodeBaseSchema.extend({
@@ -131,6 +148,7 @@ const NamedDiscoverySchema = z
 
 const SpeakerDiscoverySchema = NamedDiscoverySchema.extend({
   voiceHint: VoiceHintSchema.optional(),
+  serviceHint: ServiceHintSchema.optional(),
 }).strict();
 
 const SectionDiscoverySchema = z
