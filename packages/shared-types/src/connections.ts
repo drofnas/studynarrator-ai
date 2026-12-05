@@ -47,7 +47,7 @@ export const SpeechServiceIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u);
 /** The name a script uses to pick a service: `[speaker_a|mlx:ryan]`. */
-export const SpeechServiceShortNameSchema = z
+const SpeechServiceShortNameSchema = z
   .string()
   .trim()
   .toLowerCase()

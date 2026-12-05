@@ -25,7 +25,7 @@ export class SpeechServiceUnavailableError extends Error {
 }
 
 export const SPEACHES_CACHE_ADAPTER_ID = "speaches-openai-compatible";
-export const MLX_AUDIO_CACHE_ADAPTER_ID = "mlx-audio-openai-compatible";
+const MLX_AUDIO_CACHE_ADAPTER_ID = "mlx-audio-openai-compatible";
 export const SPEACHES_CACHE_ADAPTER_VERSION = 1;
 
 /**

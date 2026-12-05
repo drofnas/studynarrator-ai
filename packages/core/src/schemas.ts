@@ -21,11 +21,11 @@ export const VoiceHintSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
 export const SERVICE_HINT_MAX_LENGTH = 32;
 // A speech service short name as written in a script: `[speaker_a|mlx:ryan]`.
-export const ServiceHintSchema = z
+const ServiceHintSchema = z
   .string()
   .max(SERVICE_HINT_MAX_LENGTH)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/u);
-export const DELIVERY_MAX_LENGTH = 500;
+const DELIVERY_MAX_LENGTH = 500;
 // A delivery (emotion or style) instruction: `[speaker_a|ryan|calm, warm]`.
 // Trimmed, single-line, and free of directive punctuation.
 export const DeliverySchema = z

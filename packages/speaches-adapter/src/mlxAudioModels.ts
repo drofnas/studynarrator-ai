@@ -41,7 +41,7 @@ const QWEN3_CUSTOM_VOICE_MODEL_IDS = ["0.6B", "1.7B"].flatMap((size) =>
   ),
 );
 
-export const KNOWN_MLX_AUDIO_MODEL_VOICES: ReadonlyMap<
+const KNOWN_MLX_AUDIO_MODEL_VOICES: ReadonlyMap<
   string,
   readonly SpeechCatalogVoice[]
 > = new Map(
