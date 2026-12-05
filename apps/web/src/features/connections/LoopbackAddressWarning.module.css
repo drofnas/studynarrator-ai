@@ -1,0 +1,9 @@
+.warning {
+  color: var(--warning);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.warning code {
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}

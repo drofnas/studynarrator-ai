@@ -156,6 +156,8 @@ Onboarding creates the first speech service, a Speaches server with the short na
 2. Pick the **Kind** (Speaches or MLX Audio) and a **Short name**: lowercase letters, digits, `-` or `_`, starting with a letter or digit, at most 32 characters, unique among your services. Scripts use the short name to address the service.
 3. Enter the **Address** the StudyNarrator AI backend can reach (for an MLX Audio server on the Docker host, `http://host.docker.internal:8000` or the port it listens on), choose **Refresh catalog**, review the **Model** and **Default Voice**, then choose **Add and Test**.
 
+   In the browser app, an address on `localhost` or `127.0.0.1` shows a warning under **Address** with the matching `host.docker.internal` address, because a server in Docker cannot reach the host through its own loopback address. The desktop app reaches services from your computer, so loopback addresses work there and no warning appears.
+
 Each service has its own **Edit**, **Remove**, and **Move up/down** buttons and its own connection test and redacted diagnostics. The last remaining service cannot be removed. **Settings › Voices** shows a **Speech service** selector when more than one service exists, so each model's voice catalog is managed separately.
 
 The order matters. The first service is the default for new speakers and for speakers saved before services existed, and a script voice written without a service name, such as `[speaker_alice|vivian]`, uses the first service in order that offers that voice. When several services offer it, Project Settings warns with `SCRIPT_VOICE_AMBIGUOUS`; write the short name to choose explicitly.

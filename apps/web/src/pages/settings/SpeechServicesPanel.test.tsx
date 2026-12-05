@@ -248,6 +248,32 @@ describe("speech services settings", () => {
     expect(screen.getByText("MLX Audio · supports delivery")).toBeVisible();
   });
 
+  it("warns that a loopback address reaches the server's container", async () => {
+    const services = fakeServices([savedConnection]);
+    renderPanel(services);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add speech service" }),
+    );
+    const address = screen.getByLabelText("Address");
+
+    await userEvent.type(address, "http://127.0.0.1:8001");
+
+    expect(address).toHaveAccessibleDescription(
+      /If it runs in Docker, this address points to its own container/u,
+    );
+    expect(
+      screen.getByText("http://host.docker.internal:8001"),
+    ).toBeInTheDocument();
+
+    await userEvent.clear(address);
+    await userEvent.type(address, "http://mlx.test");
+
+    expect(address).not.toHaveAccessibleDescription();
+    expect(
+      screen.queryByText(/points to its own container/u),
+    ).not.toBeInTheDocument();
+  });
+
   it("validates short names and words conflicts by operation", async () => {
     const services = fakeServices([savedConnection, mlxService]);
     renderPanel(services);

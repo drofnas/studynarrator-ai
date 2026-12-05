@@ -98,6 +98,14 @@ test.describe("Multiple speech services", () => {
       await expect(page.getByLabel("Kind")).toHaveValue("mlxAudio");
       await expect(page.getByLabel("Short name")).toHaveValue("mlx");
       await page.getByLabel("Address").fill(mlx.baseUrl);
+      // The fake server listens on loopback, which a Docker server cannot
+      // reach on the host, so the form suggests host.docker.internal.
+      await expect(page.getByLabel("Address")).toHaveAccessibleDescription(
+        new RegExp(
+          `points to its own container.*http://host\\.docker\\.internal:${new URL(mlx.baseUrl).port}`,
+          "u",
+        ),
+      );
       await page.getByRole("button", { name: "Refresh catalog" }).click();
       await expect(page.getByLabel("Model")).toHaveValue(
         FAKE_MLX_AUDIO_MODEL_ID,
