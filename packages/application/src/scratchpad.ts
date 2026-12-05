@@ -18,6 +18,11 @@ import {
   type CachedSpeechSynthesisRunner,
 } from "./cachedSpeech.js";
 import type { SpeechCache } from "@studynarrator/rendering";
+import {
+  SpeechServiceUnavailableError,
+  firstSpeechService,
+  type SpeechServiceRepository,
+} from "./speechServices.js";
 import { BUNDLED_VOICE_CATALOGS } from "./kokoroCatalog.js";
 
 type ScratchpadServiceErrorCode =
@@ -39,13 +44,19 @@ class ScratchpadServiceError extends Error {
 
 export interface ScratchpadRepository
   extends
-    ConnectionRepository,
+    Pick<ConnectionRepository, "getVoiceCatalogOverrides">,
+    SpeechServiceRepository,
     Pick<PersistenceRepository, "listGlobalLexicon"> {}
 
 type ScratchpadSynthesisRunner = CachedSpeechSynthesisRunner;
 
 function safeSynthesisError(error: unknown): ScratchpadServiceError {
   if (error instanceof ScratchpadServiceError) return error;
+  if (error instanceof SpeechServiceUnavailableError)
+    return new ScratchpadServiceError(
+      "SCRATCHPAD_CONFIGURATION",
+      error.message,
+    );
   if (error instanceof ScratchpadPassageError)
     return new ScratchpadServiceError(
       "SCRATCHPAD_CONFIGURATION",
@@ -120,11 +131,12 @@ export function createScratchpadService(dependencies: {
     async preview(inputValue, signal) {
       try {
         const input = ScratchpadPreviewInputSchema.parse(inputValue);
-        const connection = dependencies.repository.getSpeechBackendConnection();
-        if (!connection.baseUrl) {
+        // Scratchpad has no speaker, so it uses the first service.
+        const service = firstSpeechService(dependencies.repository);
+        if (!service.baseUrl) {
           throw new ScratchpadServiceError(
             "SCRATCHPAD_CONFIGURATION",
-            "The Speaches connection needs a server address.",
+            `The speech service ${service.shortName} needs a server address.`,
           );
         }
         const projection = transformScratchpadPassage({
@@ -133,6 +145,7 @@ export function createScratchpadService(dependencies: {
           applyGlobalLexicon: input.applyGlobalLexicon,
         });
         const synthesized = await speech.synthesize({
+          serviceId: service.serviceId,
           modelId: input.modelId,
           voiceId: input.voiceId,
           speed: input.speed,

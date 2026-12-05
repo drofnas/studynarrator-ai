@@ -14,6 +14,7 @@ import {
   RenderJobSchema,
   type RenderError,
   type RenderEstimateContextResult,
+  type ProjectSnapshot,
   type RenderJob,
   type RenderPlan,
   type RenderPlanEntry,
@@ -52,6 +53,22 @@ interface RenderOrchestration {
     projectId: string,
     startOptions: RenderStartOptions,
   ): Promise<RenderJob>;
+}
+
+type SpeechPlanEntry = Extract<RenderPlanEntry, { type: "speech" }>;
+
+/**
+ * The model a frozen speech entry renders with: its service's model from the
+ * snapshot, or the first service's model for plans frozen before ADR 0003.
+ */
+function entryModelId(
+  snapshot: ProjectSnapshot,
+  entry: Pick<SpeechPlanEntry, "serviceId">,
+): string {
+  return (
+    snapshot.services?.find(({ serviceId }) => serviceId === entry.serviceId)
+      ?.modelId ?? snapshot.connection.modelId
+  );
 }
 
 function initialProgress(plan: RenderPlan): RenderProgress {
@@ -158,7 +175,7 @@ export function createRenderOrchestration(options: {
   const recordVoiceTimingCalibration = (
     completed: RenderJob,
     plan: RenderPlan,
-    modelId: string,
+    snapshot: ProjectSnapshot,
   ): void => {
     try {
       const speechEntries = new Map(
@@ -166,7 +183,10 @@ export function createRenderOrchestration(options: {
           .filter((entry) => entry.type === "speech")
           .map((entry) => [entry.ordinal, entry]),
       );
-      const samplesByVoice = new Map<string, { sum: number; count: number }>();
+      const samplesByVoice = new Map<
+        string,
+        { modelId: string; voiceId: string; sum: number; count: number }
+      >();
       for (const stored of options.repository.listRenderSegments(
         completed.id,
       )) {
@@ -185,17 +205,21 @@ export function createRenderOrchestration(options: {
         const sample =
           (stored.audioDurationMs * entry.speed) / normalizedCharacters;
         if (!Number.isFinite(sample) || sample <= 0) continue;
-        const grouped = samplesByVoice.get(entry.voiceId) ?? {
+        const modelId = entryModelId(snapshot, entry);
+        const groupKey = JSON.stringify([modelId, entry.voiceId]);
+        const grouped = samplesByVoice.get(groupKey) ?? {
+          modelId,
+          voiceId: entry.voiceId,
           sum: 0,
           count: 0,
         };
         grouped.sum += sample;
         grouped.count += 1;
-        samplesByVoice.set(entry.voiceId, grouped);
+        samplesByVoice.set(groupKey, grouped);
       }
       if (samplesByVoice.size === 0) return;
       const updatedAt = options.now().toISOString();
-      for (const [voiceId, samples] of samplesByVoice) {
+      for (const { modelId, voiceId, ...samples } of samplesByVoice.values()) {
         const existing = options.repository.getVoiceTimingCalibration(
           modelId,
           voiceId,
@@ -235,6 +259,40 @@ export function createRenderOrchestration(options: {
     }
   };
 
+  /**
+   * Every service a frozen render uses must still point at the server it was
+   * frozen against. Snapshots from before ADR 0003 record only the first
+   * service as `connection`.
+   */
+  const liveService = (serviceId: string) => {
+    try {
+      return options.repository.getSpeechService(serviceId);
+    } catch {
+      return null;
+    }
+  };
+
+  const assertFrozenServiceIdentity = (snapshot: ProjectSnapshot): void => {
+    if (snapshot.services && snapshot.services.length > 0) {
+      for (const frozen of snapshot.services) {
+        const live = liveService(frozen.serviceId);
+        if (
+          !live?.baseUrl ||
+          live.backendId !== frozen.kind ||
+          sha256(live.baseUrl) !== frozen.serverIdentityHash
+        )
+          throw new Error("Frozen endpoint identity changed.");
+      }
+      return;
+    }
+    const connection = options.repository.getSpeechBackendConnection();
+    if (
+      !connection.baseUrl ||
+      sha256(connection.baseUrl) !== snapshot.connection.serverIdentityHash
+    )
+      throw new Error("Frozen endpoint identity changed.");
+  };
+
   async function execute(renderId: string, signal: AbortSignal): Promise<void> {
     let job = options.repository.getRenderJob(renderId);
     let currentEntry: RenderPlanEntry | null = null;
@@ -252,12 +310,7 @@ export function createRenderOrchestration(options: {
       );
       const jobBundle = await options.plans.loadJob(job.id);
       const { plan, snapshot, silenceAssets } = jobBundle;
-      const connection = options.repository.getSpeechBackendConnection();
-      if (
-        !connection.baseUrl ||
-        sha256(connection.baseUrl) !== snapshot.connection.serverIdentityHash
-      )
-        throw new Error("Frozen endpoint identity changed.");
+      assertFrozenServiceIdentity(snapshot);
 
       const orderedAudio: string[] = [];
       let speechOrdinal = 0;
@@ -316,10 +369,14 @@ export function createRenderOrchestration(options: {
           sectionTitle: entry.sectionTitle,
         });
         const result = await options.speech.synthesize({
-          modelId: snapshot.connection.modelId,
+          ...(entry.serviceId === undefined
+            ? {}
+            : { serviceId: entry.serviceId }),
+          modelId: entryModelId(snapshot, entry),
           voiceId: entry.voiceId,
           speed: entry.speed,
           text: entry.ttsText,
+          ...(entry.delivery === undefined ? {} : { delivery: entry.delivery }),
           usage: { projectId: plan.projectId },
           signal,
         });
@@ -404,11 +461,7 @@ export function createRenderOrchestration(options: {
         "Render completed",
       );
       if (!options.queue.isClosing())
-        recordVoiceTimingCalibration(
-          completed,
-          plan,
-          snapshot.connection.modelId,
-        );
+        recordVoiceTimingCalibration(completed, plan, snapshot);
     } catch (error) {
       await options.artifacts.cleanupStage(stage).catch(() => undefined);
       const phase = job.state;
@@ -445,25 +498,33 @@ export function createRenderOrchestration(options: {
   const estimateRenderPeakDiskBytes = (
     computed: ComputedRenderPlan,
   ): number => {
-    const modelId = computed.snapshot.connection.modelId;
-    const voiceIds = [
-      ...new Set(
-        computed.plan.entries
-          .filter((entry) => entry.type === "speech")
-          .map(({ voiceId }) => voiceId),
-      ),
-    ];
+    // Calibration is per model and voice, and each speaker may use a
+    // different service model, so estimate with a model-qualified voice key.
+    const calibrationKey = (entry: SpeechPlanEntry): string =>
+      JSON.stringify([entryModelId(computed.snapshot, entry), entry.voiceId]);
+    const keyedEntries = computed.plan.entries.map((entry) =>
+      entry.type === "speech"
+        ? { ...entry, voiceId: calibrationKey(entry) }
+        : entry,
+    );
     const millisecondsPerNormalizedCharacterByVoice = Object.create(
       null,
     ) as Record<string, number>;
-    for (const voiceId of voiceIds) {
+    const seen = new Set<string>();
+    for (const entry of computed.plan.entries) {
+      if (entry.type !== "speech") continue;
+      const key = calibrationKey(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const modelId = entryModelId(computed.snapshot, entry);
+      const { voiceId } = entry;
       try {
         const calibration = options.repository.getVoiceTimingCalibration(
           modelId,
           voiceId,
         );
         if (calibration?.modelId === modelId && calibration.voiceId === voiceId)
-          millisecondsPerNormalizedCharacterByVoice[voiceId] =
+          millisecondsPerNormalizedCharacterByVoice[key] =
             calibration.millisecondsPerNormalizedCharacter;
       } catch {
         // Missing calibration must fall back to the bundled timing estimate.
@@ -471,10 +532,13 @@ export function createRenderOrchestration(options: {
     }
     const calibration = { millisecondsPerNormalizedCharacterByVoice };
     const speechPlan: EstimablePlan = {
-      entries: computed.plan.entries.filter((entry) => entry.type === "speech"),
+      entries: keyedEntries.filter((entry) => entry.type === "speech"),
     };
     const speechDurationMs = estimatePlanDurationMs(speechPlan, calibration);
-    const totalDurationMs = estimatePlanDurationMs(computed.plan, calibration);
+    const totalDurationMs = estimatePlanDurationMs(
+      { entries: keyedEntries },
+      calibration,
+    );
     const speechCacheBytes = estimateCacheBytes(speechDurationMs, 24_000, 2, 1);
     return estimatePeakDiskBytes({
       speechCacheBytes,
