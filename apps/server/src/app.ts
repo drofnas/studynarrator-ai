@@ -12,6 +12,7 @@ import type {
   ProjectPreviewClient,
   ScratchpadClient,
   SpeechBackendConnectionClient,
+  SpeechServiceClient,
   SpeechCacheClient,
   VoiceCatalogClient,
 } from "@studynarrator/shared-types";
@@ -27,6 +28,7 @@ import { boundaryError, type BoundaryLogger } from "./errorMiddleware.js";
 import { createHostAllowlistMiddleware } from "./hostAllowlist.js";
 import { resolveServerHostAllowlist } from "./runtimeConfig.js";
 import { createConnectionRouter } from "./routes/connection.js";
+import { createSpeechServicesRouter } from "./routes/speechServices.js";
 import { createPersistenceRouter } from "./routes/persistence.js";
 import { createPreviewRouter } from "./routes/preview.js";
 import { createRendersRouter } from "./routes/renders.js";
@@ -120,6 +122,7 @@ export function createExpressApp(options: {
   context: DiagnosticsContext;
   persistence?: PersistenceClient;
   connection?: SpeechBackendConnectionClient;
+  speechServices?: SpeechServiceClient;
   voiceCatalog?: VoiceCatalogClient;
   scratchpad?: ScratchpadClient;
   projectPreview?: ProjectPreviewClient;
@@ -176,6 +179,12 @@ export function createExpressApp(options: {
   }
 
   createConnectionRouter(options.connection, persistenceUnavailable, app);
+
+  createSpeechServicesRouter(
+    options.speechServices,
+    persistenceUnavailable,
+    app,
+  );
 
   createVoiceCatalogRouter(options.voiceCatalog, persistenceUnavailable, app);
 

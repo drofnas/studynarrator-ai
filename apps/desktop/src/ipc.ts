@@ -61,6 +61,12 @@ import {
   SpeechBackendConnectionAuthoringSchema,
   SpeechBackendConnectionSchema,
   SPEECH_CACHE_CHANNELS,
+  SPEECH_SERVICE_CHANNELS,
+  SpeechServiceCollectionSchema,
+  SpeechServiceCreateInputSchema,
+  SpeechServiceIdInputSchema,
+  SpeechServiceReorderInputSchema,
+  SpeechServiceUpdateRequestSchema,
   SpeechCacheCleanupResultSchema,
   SpeechCacheClearAllInputSchema,
   SpeechCacheKeyInputSchema,
@@ -73,6 +79,7 @@ import {
   type ProjectPreviewClient,
   type ScratchpadClient,
   type SpeechCacheClient,
+  type SpeechServiceClient,
   type VoiceCatalogClient,
 } from "@studynarrator/shared-types";
 import type {
@@ -86,6 +93,7 @@ export const PUBLIC_IPC_CHANNEL_MANIFEST = Object.freeze([
   SYSTEM_DIAGNOSTICS_CHANNEL,
   ...Object.values(PERSISTENCE_CHANNELS),
   ...Object.values(CONNECTION_CHANNELS),
+  ...Object.values(SPEECH_SERVICE_CHANNELS),
   ...Object.values(SCRATCHPAD_CHANNELS),
   ...Object.values(PROJECT_PREVIEW_CHANNELS),
   ...Object.values(SPEECH_CACHE_CHANNELS),
@@ -362,6 +370,102 @@ export function registerConnectionHandlers(
   handle(CONNECTION_CHANNELS.voiceCatalogReplace, async (input) =>
     VoiceCatalogSchema.parse(
       await voiceCatalog.replace(VoiceCatalogSchema.parse(input)),
+    ),
+  );
+}
+
+/** Sanitized conflict messages, by operation; see the persistence repository. */
+const SPEECH_SERVICE_CONFLICT_MESSAGES: Partial<Record<string, string>> = {
+  [SPEECH_SERVICE_CHANNELS.create]:
+    "Another speech service already uses this short name, or the service limit was reached.",
+  [SPEECH_SERVICE_CHANNELS.update]:
+    "Another speech service already uses this short name.",
+  [SPEECH_SERVICE_CHANNELS.remove]: "At least one speech service must remain.",
+  [SPEECH_SERVICE_CHANNELS.reorder]:
+    "The new order must list every speech service exactly once.",
+};
+
+export function registerSpeechServiceHandlers(
+  ipcMain: IpcMainLike,
+  speechServices: SpeechServiceClient,
+) {
+  const handle = (
+    channel: string,
+    listener: (input: unknown) => Promise<unknown>,
+  ) => {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, async (_event, input) => {
+      try {
+        return await listener(input);
+      } catch (error) {
+        const record =
+          error && typeof error === "object"
+            ? (error as Record<string, unknown>)
+            : undefined;
+        // The original error is intentionally not attached: it may contain a private endpoint.
+        /* eslint-disable preserve-caught-error */
+        if (record && Array.isArray(record.issues))
+          throw new Error(
+            "The request does not match the speech service contract.",
+          );
+        if (record?.code === "PERSISTENCE_NOT_FOUND")
+          throw new Error("The speech service does not exist.");
+        if (record?.code === "PERSISTENCE_CONFLICT")
+          throw new Error(
+            SPEECH_SERVICE_CONFLICT_MESSAGES[channel] ??
+              "The speech service operation conflicts with existing data.",
+          );
+        if (record?.code === "CONNECTION_CONFIGURATION")
+          throw new Error(
+            "Test this speech service before exporting diagnostics.",
+          );
+        throw new Error(
+          "StudyNarrator AI could not complete the speech service operation.",
+        );
+        /* eslint-enable preserve-caught-error */
+      }
+    });
+  };
+  handle(SPEECH_SERVICE_CHANNELS.list, async () =>
+    SpeechServiceCollectionSchema.parse(await speechServices.list()),
+  );
+  handle(SPEECH_SERVICE_CHANNELS.create, async (input) =>
+    SpeechBackendConnectionSchema.parse(
+      await speechServices.create(SpeechServiceCreateInputSchema.parse(input)),
+    ),
+  );
+  handle(SPEECH_SERVICE_CHANNELS.update, async (input) => {
+    const request = SpeechServiceUpdateRequestSchema.parse(input);
+    return SpeechBackendConnectionSchema.parse(
+      await speechServices.update(request.serviceId, request.service),
+    );
+  });
+  handle(SPEECH_SERVICE_CHANNELS.remove, async (input) =>
+    SpeechServiceCollectionSchema.parse(
+      await speechServices.remove(
+        SpeechServiceIdInputSchema.parse(input).serviceId,
+      ),
+    ),
+  );
+  handle(SPEECH_SERVICE_CHANNELS.reorder, async (input) =>
+    SpeechServiceCollectionSchema.parse(
+      await speechServices.reorder(
+        SpeechServiceReorderInputSchema.parse(input),
+      ),
+    ),
+  );
+  handle(SPEECH_SERVICE_CHANNELS.test, async (input) =>
+    ConnectionTestSummarySchema.parse(
+      await speechServices.test(
+        SpeechServiceIdInputSchema.parse(input).serviceId,
+      ),
+    ),
+  );
+  handle(SPEECH_SERVICE_CHANNELS.exportDiagnostics, async (input) =>
+    RedactedConnectionDiagnosticsSchema.parse(
+      await speechServices.exportDiagnostics(
+        SpeechServiceIdInputSchema.parse(input).serviceId,
+      ),
     ),
   );
 }

@@ -10,6 +10,7 @@ import {
   createConnectionService,
   createPersistenceService,
   createScriptGenerationService,
+  createSpeechServiceService,
   createSystemService,
   createUnavailablePersistenceService,
   createVoiceCatalogService,
@@ -41,6 +42,10 @@ import {
   SpeechCacheCleanupResultSchema,
   SpeechCacheStatusSchema,
   SpeechCatalogSchema,
+  SpeechBackendConnectionSchema,
+  SpeechServiceCollectionSchema,
+  ConnectionTestSummarySchema,
+  RedactedConnectionDiagnosticsSchema,
   SystemDiagnosticsSchema,
   type RenderJob,
 } from "@studynarrator/shared-types";
@@ -273,36 +278,39 @@ async function fixture(logger?: {
       }),
     },
   });
+  const diagnose: NonNullable<
+    Parameters<typeof createConnectionService>[0]["diagnose"]
+  > = async () => ({
+    normalizedUrl: null,
+    summary: {
+      schemaVersion: 1,
+      overall: "connected",
+      testedAt: "2026-08-12T12:00:00.000Z",
+      httpStatus: 200,
+      stages: [
+        "url",
+        "dns",
+        "tcp",
+        "http",
+        "authentication",
+        "model",
+        "voice",
+        "audio",
+      ].map((stage) => ({
+        stage: stage as "url",
+        status: "pass" as const,
+        code: `${stage}-pass`,
+        message: "Passed.",
+        durationMs: 1,
+      })),
+      availableModelIds: ["model"],
+      availableVoiceIds: ["voice"],
+    },
+  });
   const connection = createConnectionService({
     repository,
     context: { client: "web", nodeVersion: "26.7.0", electronVersion: null },
-    diagnose: async () => ({
-      normalizedUrl: null,
-      summary: {
-        schemaVersion: 1,
-        overall: "connected",
-        testedAt: "2026-08-12T12:00:00.000Z",
-        httpStatus: 200,
-        stages: [
-          "url",
-          "dns",
-          "tcp",
-          "http",
-          "authentication",
-          "model",
-          "voice",
-          "audio",
-        ].map((stage) => ({
-          stage: stage as "url",
-          status: "pass" as const,
-          code: `${stage}-pass`,
-          message: "Passed.",
-          durationMs: 1,
-        })),
-        availableModelIds: ["model"],
-        availableVoiceIds: ["voice"],
-      },
-    }),
+    diagnose,
     discoverCatalog: async () => ({
       schemaVersion: 1,
       models: [
@@ -314,6 +322,11 @@ async function fixture(logger?: {
         },
       ],
     }),
+  });
+  const speechServices = createSpeechServiceService({
+    repository,
+    context: { client: "web", nodeVersion: "26.7.0", electronVersion: null },
+    diagnose,
   });
   const voiceCatalog = createVoiceCatalogService({
     repository,
@@ -527,6 +540,7 @@ async function fixture(logger?: {
     service,
     persistence,
     connection,
+    speechServices,
     voiceCatalog,
     scratchpad,
     projectPreview,
@@ -538,6 +552,7 @@ async function fixture(logger?: {
         service,
         persistence,
         connection,
+        speechServices,
         voiceCatalog,
         scratchpad,
         projectPreview,
@@ -1176,6 +1191,116 @@ describe("Express connection API", () => {
   });
 });
 
+describe("Express speech services API", () => {
+  it("returns stable sanitized conflict, missing, and configuration errors", async () => {
+    const logger = { error: vi.fn() };
+    const { app } = await fixture(logger);
+    const secret = "test-secret-must-not-appear";
+    const privateUrl = `http://${secret}.internal:8000`;
+    const boundary = (response: { body: unknown }) =>
+      BoundaryErrorSchema.parse(response.body).error;
+
+    expect(
+      boundary(
+        await request(app).delete("/api/speech-services/speaches").expect(409),
+      ),
+    ).toMatchObject({ code: "CONFLICT" });
+    const created = SpeechBackendConnectionSchema.parse(
+      (
+        await request(app)
+          .post("/api/speech-services")
+          .send({
+            kind: "speaches",
+            shortName: "second",
+            baseUrl: privateUrl,
+            defaultModelId: "model",
+            defaultVoiceId: "voice",
+          })
+          .expect(201)
+      ).body,
+    );
+    expect(
+      boundary(
+        await request(app)
+          .post("/api/speech-services")
+          .send({
+            kind: "mlxAudio",
+            shortName: "SECOND",
+            baseUrl: privateUrl,
+            defaultModelId: null,
+            defaultVoiceId: null,
+          })
+          .expect(409),
+      ),
+    ).toMatchObject({ code: "CONFLICT" });
+    expect(
+      boundary(
+        await request(app)
+          .put(`/api/speech-services/${created.serviceId}`)
+          .send({
+            shortName: "speaches",
+            baseUrl: privateUrl,
+            defaultModelId: null,
+            defaultVoiceId: null,
+          })
+          .expect(409),
+      ),
+    ).toMatchObject({ code: "CONFLICT" });
+    expect(
+      boundary(
+        await request(app)
+          .put("/api/speech-services/order")
+          .send({ serviceIds: ["speaches"] })
+          .expect(409),
+      ),
+    ).toMatchObject({ code: "CONFLICT" });
+    expect(
+      boundary(
+        await request(app)
+          .get(`/api/speech-services/${created.serviceId}/diagnostics`)
+          .expect(409),
+      ),
+    ).toMatchObject({ code: "CONNECTION_CONFIGURATION" });
+    const unknownId = "00000000-0000-4000-8000-0000000000ff";
+    const missing = await Promise.all([
+      request(app).put(`/api/speech-services/${unknownId}`).send({
+        shortName: "missing",
+        baseUrl: privateUrl,
+        defaultModelId: null,
+        defaultVoiceId: null,
+      }),
+      request(app).delete(`/api/speech-services/${unknownId}`),
+      request(app).post(`/api/speech-services/${unknownId}/test`),
+      request(app).get(`/api/speech-services/${unknownId}/diagnostics`),
+    ]);
+    for (const response of missing) {
+      expect(response.status).toBe(404);
+      expect(boundary(response)).toMatchObject({ code: "NOT_FOUND" });
+    }
+    const listed = await request(app).get("/api/speech-services").expect(200);
+    expect(
+      SpeechServiceCollectionSchema.parse(listed.body).map(
+        ({ shortName }) => shortName,
+      ),
+    ).toEqual(["speaches", "second"]);
+    expect(JSON.stringify(logger.error.mock.calls)).not.toContain(secret);
+    expect(
+      JSON.stringify(missing.map((response) => response.body as unknown)),
+    ).not.toContain(secret);
+  });
+
+  it("is unavailable while persistence is degraded", async () => {
+    const { service } = await fixture();
+    const degraded = await listen(createExpressApp({ service, context }));
+    expect(
+      BoundaryErrorSchema.parse(
+        (await request(degraded).get("/api/speech-services").expect(503)).body,
+      ).error.code,
+    ).toBe("PERSISTENCE_UNAVAILABLE");
+    await request(degraded).put("/api/speech-services/order").expect(503);
+  });
+});
+
 describe("Express render review media", () => {
   it("supports full, HEAD, and single-range playback without exposing a path", async () => {
     const { app } = await fixture();
@@ -1392,6 +1517,7 @@ describe("REST API operation manifest", () => {
       service,
       persistence,
       connection,
+      speechServices,
       voiceCatalog,
       scratchpad,
       projectPreview,
@@ -1403,6 +1529,7 @@ describe("REST API operation manifest", () => {
       service,
       persistence,
       connection,
+      speechServices,
       voiceCatalog,
       scratchpad,
       projectPreview,
@@ -1425,10 +1552,10 @@ describe("REST API operation manifest", () => {
       ({ method, path }) => `${method} ${path}`,
     );
     expect(registered.sort()).toEqual([...declared].sort());
-    expect(new Set(declared).size).toBe(63);
+    expect(new Set(declared).size).toBe(70);
   });
 
-  it("exercises a successful schema-valid response for all 63 operations", async () => {
+  it("exercises a successful schema-valid response for all 70 operations", async () => {
     const { app } = await fixture();
     const covered = new Set<string>();
     const call = async (
@@ -1452,6 +1579,10 @@ describe("REST API operation manifest", () => {
             "/api/lexicon/global/built-ins/:entryId/enabled",
           )
           .replace(/\/segments\/\d+(?=\/|$)/u, "/segments/:ordinal")
+          .replace(
+            /^\/api\/speech-services\/(?!order$)[^/]+/u,
+            "/api/speech-services/:serviceId",
+          )
           .replace(/\/[0-9a-f-]{36}(?=\/|$)/gu, "/:projectId")
           .replace(/\/[a-f0-9]{64}(?=\/|$)/gu, "/:cacheKey")}`,
       );
@@ -1605,6 +1736,59 @@ describe("REST API operation manifest", () => {
     );
     await call("POST", "/api/connection/test", 200);
     await call("GET", "/api/connection/diagnostics", 200);
+    SpeechServiceCollectionSchema.parse(
+      (await call("GET", "/api/speech-services", 200)).body as unknown,
+    );
+    const mlx = SpeechBackendConnectionSchema.parse(
+      (
+        await call("POST", "/api/speech-services", 201, {
+          kind: "mlxAudio",
+          shortName: "mlx",
+          baseUrl: "http://127.0.0.1:1/v1",
+          defaultModelId: "model",
+          defaultVoiceId: "voice",
+        })
+      ).body as unknown,
+    );
+    expect(mlx).toMatchObject({ position: 1, backendId: "mlxAudio" });
+    SpeechBackendConnectionSchema.parse(
+      (
+        await call("PUT", `/api/speech-services/${mlx.serviceId}`, 200, {
+          shortName: "qwen",
+          baseUrl: "http://127.0.0.1:1",
+          defaultModelId: "model",
+          defaultVoiceId: "voice",
+        })
+      ).body as unknown,
+    );
+    expect(
+      SpeechServiceCollectionSchema.parse(
+        (
+          await call("PUT", "/api/speech-services/order", 200, {
+            serviceIds: [mlx.serviceId, "speaches"],
+          })
+        ).body as unknown,
+      ).map(({ serviceId }) => serviceId),
+    ).toEqual([mlx.serviceId, "speaches"]);
+    ConnectionTestSummarySchema.parse(
+      (await call("POST", `/api/speech-services/${mlx.serviceId}/test`, 200))
+        .body as unknown,
+    );
+    RedactedConnectionDiagnosticsSchema.parse(
+      (
+        await call(
+          "GET",
+          `/api/speech-services/${mlx.serviceId}/diagnostics`,
+          200,
+        )
+      ).body as unknown,
+    );
+    expect(
+      SpeechServiceCollectionSchema.parse(
+        (await call("DELETE", `/api/speech-services/${mlx.serviceId}`, 200))
+          .body as unknown,
+      ),
+    ).toHaveLength(1);
     await call("GET", "/api/setup", 200);
     await call("POST", "/api/setup/complete", 200);
     await call("GET", "/api/voice-catalog?modelId=model", 200);
@@ -1773,6 +1957,31 @@ describe("REST API operation manifest", () => {
         .post("/api/connection/speech-catalog")
         .send({ baseUrl: "file:///tmp/private" })
         .expect(400),
+      request(app)
+        .post("/api/speech-services")
+        .send({
+          kind: "speaches",
+          shortName: "other",
+          baseUrl: "http://127.0.0.1:8000",
+          apiKey: secret,
+        })
+        .expect(400),
+      request(app)
+        .post("/api/speech-services")
+        .send({ kind: "elevenlabs", shortName: "other", baseUrl: null })
+        .expect(400),
+      request(app)
+        .put("/api/speech-services/speaches")
+        .send({ shortName: "bad name", baseUrl: null, token: secret })
+        .expect(400),
+      request(app).put("/api/speech-services/order").send({}).expect(400),
+      request(app)
+        .put("/api/speech-services/order")
+        .send({ serviceIds: ["speaches", "speaches"] })
+        .expect(400),
+      request(app).delete("/api/speech-services/.hidden").expect(400),
+      request(app).post("/api/speech-services/.hidden/test").expect(400),
+      request(app).get("/api/speech-services/.hidden/diagnostics").expect(400),
       request(app).get("/api/voice-catalog").expect(400),
       request(app)
         .put("/api/voice-catalog")
